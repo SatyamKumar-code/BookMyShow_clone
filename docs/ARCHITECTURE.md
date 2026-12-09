@@ -70,7 +70,8 @@ BookMyShow/
 │           │       ├── TheaterScreen.jsx     # Curved SVG "All eyes this way please"
 │           │       ├── SeatGrid.jsx          # Row-wise grid (A, B, C...) with aisles
 │           │       ├── SeatItem.jsx          # Tooltip + 4 visual states
-│           │       └── SeatLegend.jsx        # Available, Selected, Locked, Booked
+│           │       ├── SeatLegend.jsx        # Available, Selected, Locked, Booked
+│           │       └── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
 │           └── admin/
 │               ├── api/adminApi.js
 │               ├── pages/
@@ -78,8 +79,9 @@ BookMyShow/
 │               └── components/
 │                   ├── EventFormModal.jsx    # Create/Edit events & venues
 │                   ├── SeatLayoutBuilder.jsx # Configure rows, aisles, tiers, pricing
-│                   ├── BookingsTable.jsx     # Live bookings & revenue stats
-│                   └── RevenueStats.jsx
+│                   ├── ShowSeatInspectorModal.jsx # Live booked/locked/available seat grid
+│                   ├── BookingsTable.jsx     # Live bookings & lifecycle filter
+│                   └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
 ├── server/                              # Node.js + Express + Socket.io API
 │   ├── Dockerfile
 │   ├── package.json
@@ -216,6 +218,14 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `razorpayOrderId` | `String` | Razorpay test order ID |
 | `razorpayPaymentId` | `String` | Razorpay payment ID |
 | `qrCodeDataUrl` | `String` | Base64 PNG generated via `qrcode` |
+| `paymentMethod` | `String` (`'upi'` \| `'card'` \| `'netbanking'` \| `'wallet'` \| `'razorpay'`) | Original payment rail |
+| `paymentMethodLabel` | `String` | Human-readable source label for refund receipts |
+| `cancellationFee` | `Number` | 20% ticket cancellation charge retained |
+| `refundAmount` | `Number` | Net INR refunded to original payment method |
+| `refundStatus` | `String` (`'none'` \| `'processed'` \| `'failed'`) | Refund lifecycle status |
+| `razorpayRefundId` | `String` | Razorpay or simulated refund ID |
+| `cancelledAt` | `Date` | Cancellation timestamp |
+| `cancellationReason` | `String` | Optional user reason |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
 
 ---
@@ -259,12 +269,13 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 ### Bookings (`/api/bookings`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/bookings/lock` | User (Rate-Limited) | Atomically lock up to 6 seats for 5 minutes; broadcast via Socket.io |
-| `POST` | `/api/bookings/unlock` | User | Release user's own locked seats early; broadcast via Socket.io |
-| `POST` | `/api/bookings/create-order` | User | Validate active locks & create Razorpay test order (or simulated test order fallback) |
-| `POST` | `/api/bookings/verify-payment` | User | Verify payment signature, mark seats `booked`, generate QR ticket, broadcast `seat:booked` |
-| `GET` | `/api/bookings/my` | User | List current user's bookings & QR tickets |
-| `GET` | `/api/bookings/:bookingCode` | User | Fetch single ticket detail (owner or admin only) |
+| `POST` | `/api/bookings/lock` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 seats for 5 minutes; broadcast via Socket.io |
+| `POST` | `/api/bookings/unlock` | Customer (`!admin`) | Release user's own locked seats early; broadcast via Socket.io |
+| `POST` | `/api/bookings/create-order` | Customer (`!admin`) | Validate active locks & create Razorpay test order (or simulated test order fallback) |
+| `POST` | `/api/bookings/verify-payment` | Customer (`!admin`) | Verify payment signature, record payment method, mark seats `booked`, generate QR ticket |
+| `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime`, deduct 20% fee, refund original source, release seats |
+| `GET` | `/api/bookings/my` | Customer (`!admin`) | List bookings grouped by lifecycle (`upcoming`, `past`, `cancelled`) |
+| `GET` | `/api/bookings/:bookingCode` | User / Admin | Fetch single ticket detail (owner or admin only) |
 
 ### Admin (`/api/admin`)
 | Method | Endpoint | Access | Description |
@@ -274,8 +285,10 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `DELETE` | `/api/admin/events/:id` | Admin | Soft-delete event + invalidate Redis cache |
 | `GET` | `/api/admin/venues` | Admin | List venues & saved layout templates |
 | `POST` | `/api/admin/venues` | Admin | Create venue with custom seat grid & pricing tiers |
+| `GET` | `/api/admin/shows` | Admin | List shows with booked seat counts and `bookedSeatIds` |
+| `GET` | `/api/admin/shows/:showId/seats` | Admin | Inspect live show seat grid & booked customer/booking map |
 | `POST` | `/api/admin/shows` | Admin | Schedule showtime from venue layout + invalidate event cache |
-| `GET` | `/api/admin/bookings` | Admin | Live bookings feed & revenue analytics (`totalRevenue`, `ticketsSold`, `occupancy`) |
+| `GET` | `/api/admin/bookings?month=YYYY-MM` | Admin | Live bookings + monthly Realized, Cancellable, and Cancelled/Refunded analytics |
 
 ### System Health (`/api/health`)
 | Method | Endpoint | Access | Description |

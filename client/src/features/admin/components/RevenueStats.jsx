@@ -1,35 +1,55 @@
-import { IndianRupee, Ticket, CalendarClock, TrendingUp } from 'lucide-react';
+import { Ban, CalendarClock, Clock, LockKeyhole } from 'lucide-react';
 import { formatCurrency } from '../../../shared/utils/formatters.js';
 
-export function RevenueStats({ stats }) {
+export function RevenueStats({ stats, selectedMonth }) {
+  const monthly = stats?.monthly || {
+    realized: { revenue: 0, tickets: 0, bookings: 0 },
+    cancellable: { revenue: 0, tickets: 0, bookings: 0 },
+    cancelled: {
+      tickets: 0,
+      bookings: 0,
+      refundedAmount: 0,
+      retainedCharges: 0,
+      cancellationFeesOnly: 0,
+    },
+    lockedInRevenue: 0,
+    projectedMonthlyRevenue: 0,
+  };
+
   const cards = [
     {
-      label: 'Total Revenue',
-      value: formatCurrency(stats?.totalRevenue || 0),
-      sub: `${stats?.paidBookings || 0} confirmed order(s)`,
-      icon: IndianRupee,
-      accent: 'bg-bms-crimson/10 text-bms-crimson',
-    },
-    {
-      label: 'Tickets Sold',
-      value: String(stats?.ticketsSold || 0),
-      sub: 'Across all paid bookings',
-      icon: Ticket,
+      label: `Realized Revenue (${selectedMonth || 'Month'})`,
+      value: formatCurrency(monthly.lockedInRevenue),
+      sub: `${monthly.realized.tickets} non-cancellable ticket(s) (show passed) · +${formatCurrency(
+        monthly.cancelled.retainedCharges
+      )} cancel fees`,
+      icon: LockKeyhole,
       accent: 'bg-bms-green/10 text-bms-green',
     },
     {
-      label: 'Active Shows',
-      value: String(stats?.activeShows || 0),
-      sub: 'Scheduled auditorium slots',
-      icon: CalendarClock,
-      accent: 'bg-bms-slate/10 text-bms-slate',
+      label: 'Active Cancellable Bookings',
+      value: formatCurrency(monthly.cancellable.revenue),
+      sub: `${monthly.cancellable.tickets} ticket(s) across ${monthly.cancellable.bookings} upcoming show order(s) (user can cancel)`,
+      icon: Clock,
+      accent: 'bg-amber-500/10 text-amber-600',
     },
     {
-      label: 'Seat Occupancy',
+      label: 'Cancelled & Refunded',
+      value: `${monthly.cancelled.tickets} Ticket(s)`,
+      sub: `Refunded: ${formatCurrency(monthly.cancelled.refundedAmount)} · Retained Fee: ${formatCurrency(
+        monthly.cancelled.retainedCharges
+      )}`,
+      icon: Ban,
+      accent: 'bg-bms-crimson/10 text-bms-crimson',
+    },
+    {
+      label: 'Shows & Seat Occupancy',
       value: `${stats?.occupancyRate || 0}%`,
-      sub: 'Live auditorium fill rate',
-      icon: TrendingUp,
-      accent: 'bg-amber-500/10 text-amber-600',
+      sub: `${stats?.activeShows || 0} scheduled shows · All-time paid: ${formatCurrency(
+        stats?.totalRevenue || 0
+      )}`,
+      icon: CalendarClock,
+      accent: 'bg-bms-slate/10 text-bms-slate',
     },
   ];
 
@@ -42,15 +62,15 @@ export function RevenueStats({ stats }) {
             key={card.label}
             className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm"
           >
-            <div className="flex items-start justify-between">
+            <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-bms-muted">
                   {card.label}
                 </p>
                 <p className="mt-2 text-2xl font-bold text-bms-text">{card.value}</p>
-                <p className="mt-1 text-xs text-bms-muted">{card.sub}</p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-bms-muted">{card.sub}</p>
               </div>
-              <div className={`rounded-lg p-2.5 ${card.accent}`}>
+              <div className={`shrink-0 rounded-lg p-2.5 ${card.accent}`}>
                 <Icon className="h-5 w-5" />
               </div>
             </div>

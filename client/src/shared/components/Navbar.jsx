@@ -111,9 +111,11 @@ export function Navbar() {
             </div>
 
             <div className="flex items-center gap-5">
-              <Link to="/bookings" className="whitespace-nowrap hover:text-white">
-                My Bookings
-              </Link>
+              {!isAdmin && (
+                <Link to="/bookings" className="whitespace-nowrap hover:text-white">
+                  My Bookings
+                </Link>
+              )}
               {isAdmin && (
                 <Link
                   to="/admin"

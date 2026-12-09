@@ -30,4 +30,9 @@ export const bookingsApi = {
     const { data } = await apiClient.get(`/bookings/${bookingCode}`);
     return data.booking;
   },
+
+  async cancelBooking({ bookingCode, reason }) {
+    const { data } = await apiClient.post(`/bookings/${bookingCode}/cancel`, { reason });
+    return data;
+  },
 };

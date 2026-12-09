@@ -1,17 +1,39 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, MapPin, Printer, Ticket } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Ban, CheckCircle2, Clock, LayoutDashboard, MapPin, Printer, Ticket } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
+import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
+import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { bookingsApi } from '../api/bookingsApi.js';
+import { CancelBookingModal } from '../components/CancelBookingModal.jsx';
 
 export function TicketPage() {
   const { bookingCode } = useParams();
+  const queryClient = useQueryClient();
+  const { isAdmin } = useAuth();
+  const { showToast } = useToast();
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const { data: booking, isLoading, isError, error } = useQuery({
     queryKey: queryKeys.bookingDetail(bookingCode),
     queryFn: () => bookingsApi.getBookingByCode(bookingCode),
     enabled: Boolean(bookingCode),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: bookingsApi.cancelBooking,
+    onSuccess: (res) => {
+      setCancelOpen(false);
+      queryClient.setQueryData(queryKeys.bookingDetail(bookingCode), res.booking);
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast(
+        `Ticket cancelled. ${formatCurrency(res.refundSummary.refundAmount)} refunded to ${res.refundSummary.refundedTo}.`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
   });
 
   if (isLoading) {
@@ -33,12 +55,27 @@ export function TicketPage() {
     );
   }
 
+  const isCancelled = booking.paymentStatus === 'refunded';
+  const isPastShow = booking.lifecycleStatus === 'past';
+
   return (
     <div className="mx-auto max-w-md px-4 py-10">
-      <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-green">
-        <CheckCircle2 className="h-5 w-5" />
-        Booking Confirmed!
-      </div>
+      {isCancelled ? (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-crimson">
+          <Ban className="h-5 w-5" />
+          Ticket Cancelled &amp; Refunded
+        </div>
+      ) : isPastShow ? (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-muted">
+          <Clock className="h-5 w-5" />
+          Show Completed (Past History)
+        </div>
+      ) : (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-green">
+          <CheckCircle2 className="h-5 w-5" />
+          Booking Confirmed!
+        </div>
+      )}
 
       {/* Perforated M-Ticket Card */}
       <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-lg">
@@ -50,8 +87,12 @@ export function TicketPage() {
             className="h-24 w-16 shrink-0 rounded-md object-cover shadow"
           />
           <div className="flex-1">
-            <span className="rounded bg-bms-crimson px-2 py-0.5 text-[10px] font-bold uppercase">
-              M-Ticket
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                isCancelled ? 'bg-gray-500' : 'bg-bms-crimson'
+              }`}
+            >
+              {isCancelled ? 'Cancelled' : 'M-Ticket'}
             </span>
             <h1 className="mt-1.5 text-lg font-bold leading-snug">{booking.eventId?.title}</h1>
             <p className="mt-1 text-xs text-gray-300">
@@ -84,51 +125,110 @@ export function TicketPage() {
               </p>
             </div>
             <div className="text-right">
-              <p className="text-[11px] uppercase text-bms-muted">Total Paid</p>
-              <p className="font-bold text-bms-green">{formatCurrency(booking.totalAmount)}</p>
+              <p className="text-[11px] uppercase text-bms-muted">
+                {isCancelled ? 'Refunded' : 'Total Paid'}
+              </p>
+              <p className={`font-bold ${isCancelled ? 'text-bms-crimson' : 'text-bms-green'}`}>
+                {formatCurrency(isCancelled ? booking.refundAmount : booking.totalAmount)}
+              </p>
             </div>
           </div>
-        </div>
 
-        {/* QR Code Section */}
-        <div className="flex flex-col items-center p-6 text-center">
-          {booking.qrCodeDataUrl ? (
-            <img
-              src={booking.qrCodeDataUrl}
-              alt={`QR Code for ${booking.bookingCode}`}
-              className="h-44 w-44 rounded-lg border border-gray-200 p-1"
-            />
-          ) : (
-            <div className="flex h-40 w-40 items-center justify-center rounded-lg bg-gray-100 text-xs text-bms-muted">
-              QR Unavailable
-            </div>
-          )}
-
-          <p className="mt-3 text-[11px] uppercase tracking-wider text-bms-muted">Booking ID</p>
-          <p className="font-mono text-base font-bold tracking-wide text-bms-text">
-            {booking.bookingCode}
-          </p>
-          <p className="mt-1 text-xs text-bms-muted">
-            Show this QR code at the venue entrance for contactless entry.
+          <p className="text-[11px] text-bms-muted">
+            Paid via: <strong className="text-bms-text">{booking.paymentMethodLabel || 'UPI'}</strong>
           </p>
         </div>
+
+        {/* QR Code OR Refund Receipt Section */}
+        {isCancelled ? (
+          <div className="space-y-2 bg-red-50/40 p-6 text-center text-xs">
+            <p className="font-bold text-bms-crimson">This ticket is no longer valid for entry</p>
+            <p className="text-bms-muted">
+              Cancellation Fee: <strong>{formatCurrency(booking.cancellationFee)}</strong> · Net
+              Refunded: <strong className="text-bms-green">{formatCurrency(booking.refundAmount)}</strong>
+            </p>
+            <p className="text-bms-muted">
+              Refunded to: <strong>{booking.paymentMethodLabel || 'Original Payment Source'}</strong>
+            </p>
+            {booking.razorpayRefundId && (
+              <p className="font-mono text-[11px] text-bms-muted">
+                Refund Ref: {booking.razorpayRefundId}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center p-6 text-center">
+            {booking.qrCodeDataUrl ? (
+              <img
+                src={booking.qrCodeDataUrl}
+                alt={`QR Code for ${booking.bookingCode}`}
+                className="h-44 w-44 rounded-lg border border-gray-200 p-1"
+              />
+            ) : (
+              <div className="flex h-40 w-40 items-center justify-center rounded-lg bg-gray-100 text-xs text-bms-muted">
+                QR Unavailable
+              </div>
+            )}
+
+            <p className="mt-3 text-[11px] uppercase tracking-wider text-bms-muted">Booking ID</p>
+            <p className="font-mono text-base font-bold tracking-wide text-bms-text">
+              {booking.bookingCode}
+            </p>
+            <p className="mt-1 text-xs text-bms-muted">
+              {isPastShow
+                ? 'This showtime has already concluded.'
+                : 'Show this QR code at the venue entrance for contactless entry.'}
+            </p>
+          </div>
+        )}
       </div>
 
-      <div className="mt-5 flex items-center justify-center gap-3">
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
-        >
-          <Printer className="h-3.5 w-3.5" /> Print Ticket
-        </button>
-        <Link
-          to="/bookings"
-          className="inline-flex items-center gap-1.5 rounded-md bg-bms-crimson px-4 py-2 text-xs font-semibold text-white hover:bg-bms-crimson-hover"
-        >
-          <Ticket className="h-3.5 w-3.5" /> All My Tickets
-        </Link>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        {!isCancelled && (
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+          >
+            <Printer className="h-3.5 w-3.5" /> Print Ticket
+          </button>
+        )}
+
+        {!isAdmin && booking.canCancel && (
+          <button
+            type="button"
+            onClick={() => setCancelOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-bms-crimson bg-white px-4 py-2 text-xs font-semibold text-bms-crimson hover:bg-bms-crimson/10"
+          >
+            <Ban className="h-3.5 w-3.5" /> Cancel Ticket
+          </button>
+        )}
+
+        {isAdmin ? (
+          <Link
+            to="/admin"
+            className="inline-flex items-center gap-1.5 rounded-md bg-bms-slate px-4 py-2 text-xs font-semibold text-white hover:bg-bms-slate-dark"
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" /> Back to Admin Studio
+          </Link>
+        ) : (
+          <Link
+            to="/bookings"
+            className="inline-flex items-center gap-1.5 rounded-md bg-bms-crimson px-4 py-2 text-xs font-semibold text-white hover:bg-bms-crimson-hover"
+          >
+            <Ticket className="h-3.5 w-3.5" /> All My Tickets
+          </Link>
+        )}
       </div>
+
+      {!isAdmin && cancelOpen && (
+        <CancelBookingModal
+          booking={booking}
+          onClose={() => setCancelOpen(false)}
+          onConfirm={cancelMutation.mutate}
+          isSubmitting={cancelMutation.isPending}
+        />
+      )}
     </div>
   );
 }

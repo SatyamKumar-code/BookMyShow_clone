@@ -74,6 +74,41 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    paymentMethod: {
+      type: String,
+      enum: ['upi', 'card', 'netbanking', 'wallet', 'razorpay'],
+      default: 'upi',
+    },
+    paymentMethodLabel: {
+      type: String,
+      default: 'UPI',
+    },
+    cancellationFee: {
+      type: Number,
+      default: 0,
+    },
+    refundAmount: {
+      type: Number,
+      default: 0,
+    },
+    refundStatus: {
+      type: String,
+      enum: ['none', 'processed', 'failed'],
+      default: 'none',
+    },
+    razorpayRefundId: {
+      type: String,
+      default: '',
+    },
+    cancelledAt: {
+      type: Date,
+      default: null,
+    },
+    cancellationReason: {
+      type: String,
+      default: '',
+      trim: true,
+    },
   },
   {
     timestamps: true,

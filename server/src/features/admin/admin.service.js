@@ -186,7 +186,7 @@ export async function listAdminShows() {
 
   return shows.map((show) => {
     const totalSeats = show.seats.length;
-    const bookedSeats = show.seats.filter((s) => s.status === 'booked').length;
+    const bookedSeatIds = show.seats.filter((s) => s.status === 'booked').map((s) => s.seatId);
     const lockedSeats = show.seats.filter(
       (s) => s.status === 'locked' && s.lockExpiresAt && new Date(s.lockExpiresAt) > new Date()
     ).length;
@@ -200,10 +200,107 @@ export async function listAdminShows() {
       format: show.format,
       language: show.language,
       totalSeats,
-      bookedSeats,
+      bookedSeats: bookedSeatIds.length,
+      bookedSeatIds,
       lockedSeats,
     };
   });
+}
+
+/**
+ * Inspect live auditorium seats and booked customer mapping for a specific show.
+ */
+export async function getAdminShowSeatInspector(showId) {
+  const now = new Date();
+
+  await Show.updateOne(
+    { _id: showId },
+    {
+      $set: {
+        'seats.$[expired].status': 'available',
+        'seats.$[expired].lockedBy': null,
+        'seats.$[expired].lockExpiresAt': null,
+      },
+    },
+    {
+      arrayFilters: [
+        {
+          'expired.status': 'locked',
+          'expired.lockExpiresAt': { $lt: now },
+        },
+      ],
+    }
+  );
+
+  const [show, paidBookings] = await Promise.all([
+    Show.findById(showId)
+      .populate('eventId', 'title category')
+      .populate('venueId', 'name city screenName')
+      .lean(),
+    Booking.find({ showId, paymentStatus: 'paid' })
+      .populate('userId', 'name email')
+      .lean(),
+  ]);
+
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+
+  const bookedSeatDetails = {};
+  const customerMap = new Map();
+
+  for (const booking of paidBookings) {
+    const customerId = booking.userId?._id?.toString() || booking.userId?.email || booking._id.toString();
+    const customerName = booking.userId?.name || 'Customer';
+    const customerEmail = booking.userId?.email || '';
+    const seatIds = (booking.seats || []).map((s) => s.seatId);
+
+    if (!customerMap.has(customerId)) {
+      customerMap.set(customerId, {
+        customerId,
+        customerName,
+        customerEmail,
+        seatIds: [],
+        totalAmount: 0,
+        bookings: [],
+      });
+    }
+
+    const group = customerMap.get(customerId);
+    group.seatIds.push(...seatIds);
+    group.totalAmount += Number(booking.totalAmount) || 0;
+    group.bookings.push({
+      bookingCode: booking.bookingCode,
+      seatIds,
+      totalAmount: booking.totalAmount,
+      paymentMethodLabel: booking.paymentMethodLabel || 'UPI',
+    });
+
+    for (const seat of booking.seats || []) {
+      bookedSeatDetails[seat.seatId] = {
+        bookingCode: booking.bookingCode,
+        customerName,
+        customerEmail,
+        price: seat.price,
+        paymentMethodLabel: booking.paymentMethodLabel || 'UPI',
+      };
+    }
+  }
+
+  return {
+    show: {
+      _id: show._id,
+      startTime: show.startTime,
+      city: show.city,
+      format: show.format,
+      language: show.language,
+      event: show.eventId,
+      venue: show.venueId,
+      seats: show.seats,
+    },
+    bookedSeatDetails,
+    bookedCustomers: Array.from(customerMap.values()),
+  };
 }
 
 export async function scheduleShow(payload) {
@@ -256,15 +353,105 @@ export async function scheduleShow(payload) {
   };
 }
 
-export async function getBookingsAndAnalytics() {
-  const [bookings, revenueAgg, shows] = await Promise.all([
-    Booking.find({})
+function resolveMonthRange(monthStr) {
+  const now = new Date();
+  let year = now.getFullYear();
+  let monthIndex = now.getMonth();
+
+  if (monthStr && /^\d{4}-\d{2}$/.test(monthStr)) {
+    const [y, m] = monthStr.split('-').map(Number);
+    if (y >= 2000 && m >= 1 && m <= 12) {
+      year = y;
+      monthIndex = m - 1;
+    }
+  }
+
+  const start = new Date(year, monthIndex, 1, 0, 0, 0, 0);
+  const end = new Date(year, monthIndex + 1, 1, 0, 0, 0, 0);
+  const label = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  return { start, end, label };
+}
+
+/**
+ * Pure analytics calculator separating non-cancellable realized revenue,
+ * still-cancellable active bookings, and cancelled/refunded totals.
+ */
+export function computeMonthlyBookingAnalytics(monthBookings, now = new Date()) {
+  const realized = { revenue: 0, tickets: 0, bookings: 0 };
+  const cancellable = { revenue: 0, tickets: 0, bookings: 0 };
+  const cancelled = {
+    tickets: 0,
+    bookings: 0,
+    refundedAmount: 0,
+    retainedCharges: 0,
+    cancellationFeesOnly: 0,
+  };
+
+  const enrichedBookings = monthBookings.map((booking) => {
+    const seatCount = booking.seats?.length || 0;
+    const showTime = booking.showId?.startTime ? new Date(booking.showId.startTime) : null;
+    let adminLifecycleStatus = booking.paymentStatus;
+
+    if (booking.paymentStatus === 'paid') {
+      if (showTime && showTime <= now) {
+        adminLifecycleStatus = 'realized';
+        realized.revenue += Number(booking.totalAmount) || 0;
+        realized.tickets += seatCount;
+        realized.bookings += 1;
+      } else {
+        adminLifecycleStatus = 'cancellable';
+        cancellable.revenue += Number(booking.totalAmount) || 0;
+        cancellable.tickets += seatCount;
+        cancellable.bookings += 1;
+      }
+    } else if (booking.paymentStatus === 'refunded') {
+      adminLifecycleStatus = 'cancelled';
+      const paid = Number(booking.totalAmount) || 0;
+      const refunded = Number(booking.refundAmount) || 0;
+      const feeOnly = Number(booking.cancellationFee) || 0;
+      cancelled.tickets += seatCount;
+      cancelled.bookings += 1;
+      cancelled.refundedAmount += refunded;
+      cancelled.retainedCharges += Math.max(0, paid - refunded);
+      cancelled.cancellationFeesOnly += feeOnly;
+    }
+
+    return {
+      ...booking,
+      adminLifecycleStatus,
+    };
+  });
+
+  const lockedInRevenue = realized.revenue + cancelled.retainedCharges;
+  const projectedMonthlyRevenue = lockedInRevenue + cancellable.revenue;
+
+  return {
+    monthly: {
+      realized,
+      cancellable,
+      cancelled,
+      lockedInRevenue,
+      projectedMonthlyRevenue,
+    },
+    enrichedBookings,
+  };
+}
+
+export async function getBookingsAndAnalytics({ month } = {}) {
+  const now = new Date();
+  const { start, end, label } = resolveMonthRange(month);
+
+  const [monthBookings, allTimePaidAgg, shows] = await Promise.all([
+    Booking.find({
+      createdAt: { $gte: start, $lt: end },
+      paymentStatus: { $in: ['paid', 'refunded', 'pending'] },
+    })
       .populate('userId', 'name email')
       .populate('eventId', 'title category')
       .populate('venueId', 'name city screenName')
       .populate('showId', 'startTime format language')
       .sort({ createdAt: -1 })
-      .limit(50)
+      .limit(200)
       .lean(),
     Booking.aggregate([
       { $match: { paymentStatus: 'paid' } },
@@ -280,7 +467,7 @@ export async function getBookingsAndAnalytics() {
     Show.find({}, { 'seats.status': 1 }).lean(),
   ]);
 
-  const totals = revenueAgg[0] || {
+  const totals = allTimePaidAgg[0] || {
     totalRevenue: 0,
     paidBookings: 0,
     ticketsSold: 0,
@@ -298,15 +485,19 @@ export async function getBookingsAndAnalytics() {
       ? Number(((totalBookedSeats / totalSeatCapacity) * 100).toFixed(1))
       : 0;
 
+  const { monthly, enrichedBookings } = computeMonthlyBookingAnalytics(monthBookings, now);
+
   return {
+    month: label,
     stats: {
       totalRevenue: totals.totalRevenue,
       ticketsSold: totals.ticketsSold,
       paidBookings: totals.paidBookings,
-      totalBookings: bookings.length,
+      totalBookings: enrichedBookings.length,
       activeShows: shows.length,
       occupancyRate,
+      monthly,
     },
-    bookings,
+    bookings: enrichedBookings,
   };
 }

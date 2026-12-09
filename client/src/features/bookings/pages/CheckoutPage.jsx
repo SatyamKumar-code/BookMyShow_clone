@@ -29,7 +29,12 @@ export function CheckoutPage() {
   const { showToast } = useToast();
 
   const order = location.state?.order;
-  const [simMethod, setSimMethod] = useState('UPI (Google Pay / PhonePe)');
+  const PAYMENT_OPTIONS = [
+    { id: 'upi', label: 'UPI (Google Pay / PhonePe)' },
+    { id: 'card', label: 'Credit / Debit Card (Test)' },
+    { id: 'netbanking', label: 'NetBanking / Wallet' },
+  ];
+  const [selectedPayment, setSelectedPayment] = useState(PAYMENT_OPTIONS[0]);
 
   const handleTimerExpire = useCallback(() => {
     if (!order) return;
@@ -85,7 +90,11 @@ export function CheckoutPage() {
 
   async function handlePayment() {
     if (order.isSimulated || !order.razorpayKeyId) {
-      verifyMutation.mutate({ bookingId: order._id });
+      verifyMutation.mutate({
+        bookingId: order._id,
+        paymentMethod: selectedPayment.id,
+        paymentMethodLabel: selectedPayment.label,
+      });
       return;
     }
 
@@ -108,6 +117,8 @@ export function CheckoutPage() {
           razorpayOrderId: response.razorpay_order_id,
           razorpayPaymentId: response.razorpay_payment_id,
           razorpaySignature: response.razorpay_signature,
+          paymentMethod: 'razorpay',
+          paymentMethodLabel: 'Razorpay Original Payment Source',
         });
       },
       theme: { color: '#F84464' },
@@ -152,33 +163,33 @@ export function CheckoutPage() {
           </div>
 
           <div className="mt-5 space-y-3">
-            {[
-              'UPI (Google Pay / PhonePe)',
-              'Credit / Debit Card (Test)',
-              'NetBanking / Wallet',
-            ].map((method) => (
+            {PAYMENT_OPTIONS.map((method) => (
               <label
-                key={method}
+                key={method.id}
                 className={`flex cursor-pointer items-center justify-between rounded-lg border p-3.5 text-sm transition ${
-                  simMethod === method
+                  selectedPayment.id === method.id
                     ? 'border-bms-crimson bg-bms-crimson/5 font-semibold text-bms-text'
                     : 'border-gray-200 text-bms-muted hover:bg-gray-50'
                 }`}
               >
                 <span className="flex items-center gap-2.5">
                   <CreditCard className="h-4 w-4 text-bms-crimson" />
-                  {method}
+                  {method.label}
                 </span>
                 <input
                   type="radio"
                   name="paymentMethod"
-                  checked={simMethod === method}
-                  onChange={() => setSimMethod(method)}
+                  checked={selectedPayment.id === method.id}
+                  onChange={() => setSelectedPayment(method)}
                   className="text-bms-crimson focus:ring-bms-crimson"
                 />
               </label>
             ))}
           </div>
+
+          <p className="mt-4 rounded-md bg-gray-50 px-3 py-2 text-[11px] text-bms-muted">
+            Cancellation Policy: Cancellable anytime before show start (20% cancellation fee + convenience fee retained). Refunds return to your original payment method.
+          </p>
 
           <button
             type="button"

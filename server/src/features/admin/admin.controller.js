@@ -2,6 +2,7 @@ import {
   createEvent,
   createVenue,
   deleteEvent,
+  getAdminShowSeatInspector,
   getBookingsAndAnalytics,
   invalidateEventsCache,
   listAdminEvents,
@@ -74,6 +75,15 @@ export async function getShows(_req, res, next) {
   }
 }
 
+export async function getShowSeatsInspector(req, res, next) {
+  try {
+    const data = await getAdminShowSeatInspector(req.params.showId);
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function postShow(req, res, next) {
   try {
     const show = await scheduleShow(req.body);
@@ -83,9 +93,9 @@ export async function postShow(req, res, next) {
   }
 }
 
-export async function getBookings(_req, res, next) {
+export async function getBookings(req, res, next) {
   try {
-    const analytics = await getBookingsAndAnalytics();
+    const analytics = await getBookingsAndAnalytics({ month: req.query.month });
     res.status(200).json({ success: true, ...analytics });
   } catch (err) {
     next(err);

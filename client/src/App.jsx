@@ -27,7 +27,7 @@ export default function App() {
               <Route
                 path="/checkout"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole="user">
                     <CheckoutPage />
                   </ProtectedRoute>
                 }
@@ -43,7 +43,7 @@ export default function App() {
               <Route
                 path="/bookings"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole="user">
                     <MyBookingsPage />
                   </ProtectedRoute>
                 }

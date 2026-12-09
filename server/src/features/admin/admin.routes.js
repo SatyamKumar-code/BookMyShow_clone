@@ -4,6 +4,7 @@ import {
   getBookings,
   getEvents,
   getShows,
+  getShowSeatsInspector,
   getVenues,
   postEvent,
   postShow,
@@ -26,6 +27,7 @@ router.get('/venues', getVenues);
 router.post('/venues', postVenue);
 
 router.get('/shows', getShows);
+router.get('/shows/:showId/seats', getShowSeatsInspector);
 router.post('/shows', postShow);
 
 router.get('/bookings', getBookings);

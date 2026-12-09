@@ -1,4 +1,5 @@
 import {
+  cancelBooking,
   createCheckoutOrder,
   getBookingByCode,
   getMyBookings,
@@ -58,6 +59,23 @@ export async function postVerifyPayment(req, res, next) {
       razorpayOrderId: req.body.razorpayOrderId,
       razorpayPaymentId: req.body.razorpayPaymentId,
       razorpaySignature: req.body.razorpaySignature,
+      paymentMethod: req.body.paymentMethod,
+      paymentMethodLabel: req.body.paymentMethodLabel,
+      userId: req.user.id,
+      io,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postCancelBooking(req, res, next) {
+  try {
+    const io = req.app.get('io');
+    const result = await cancelBooking({
+      bookingCode: req.params.bookingCode,
+      reason: req.body?.reason,
       userId: req.user.id,
       io,
     });

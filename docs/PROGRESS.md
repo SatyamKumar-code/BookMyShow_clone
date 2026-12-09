@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 6 Complete — All Phases (0–6) Finished!
+**Current Status:** Phase 10 Complete — All Phases (0–10) Finished!
 
 ---
 
@@ -46,3 +46,26 @@
 - [x] Create `render.yaml` Blueprint (Static Site `client` + Web Service `server` + `REDIS_URL` env var)
 - [x] Run end-to-end verification (multi-instance Nginx + Redis + Socket.io sync, atomic lock conflict check, production build check)
 - [x] Write comprehensive `README.md` with local Docker & Render deployment instructions
+
+---
+
+## Expansion Roadmap (`docs/CANCELLATION_AND_ADMIN_CONTROL.md`)
+
+## Phase 7: Ticket Cancellation, Refunds & Booking History
+- [x] Extend `Booking` schema backward-compatibly (`paymentMethod`, `paymentMethodLabel`, `cancellationFee`, `refundAmount`, `refundStatus`, `razorpayRefundId`, `cancelledAt`)
+- [x] Record original payment method during checkout (`create-order` / `verify-payment`)
+- [x] Implement `POST /api/bookings/:bookingCode/cancel` (show-time guard `startTime > now`, 20% cancellation fee, Razorpay/simulated original-method refund, atomic seat release + Socket.io `seat:unlocked`)
+- [x] Update `GET /api/bookings/my`, `MyBookingsPage`, and `TicketPage` with **Upcoming**, **Past Show History**, and **Cancelled & Refunded** tabs + cancellation confirmation modal
+
+## Phase 8: Admin Control-Only Guard & Live Seat Inspector
+- [x] Block `admin` role on customer booking mutations (`lock`, `create-order`, `verify-payment`) with `403`
+- [x] Hide customer booking actions (`My Bookings`, checkout `Pay` bar) for Admin accounts in `Navbar`, `ProfileMenu`, and `SeatSelectionPage`
+- [x] Build `ShowSeatInspectorModal` inside `AdminDashboardPage` showing real-time booked/locked/available seat grid and booked seat IDs list
+
+## Phase 9: Admin Monthly Revenue & Cancellation Analytics
+- [x] Upgrade `GET /api/admin/bookings?month=YYYY-MM` to compute Realized (past show, non-cancellable), Active (upcoming, cancellable), and Cancelled/Refunded metrics
+- [x] Upgrade `RevenueStats`, `BookingsTable`, and `AdminDashboardPage` with Month picker, status filters, and itemized monthly KPI cards
+
+## Phase 10: Regression Verification & Docs Sync
+- [x] Run syntax, route, and Vite production build checks ensuring no Phase 0–6 regressions
+- [x] Sync `docs/ARCHITECTURE.md` and mark `docs/PROGRESS.md` complete

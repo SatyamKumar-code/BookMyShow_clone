@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarPlus, Edit3, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { CalendarPlus, Edit3, Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
@@ -9,6 +9,7 @@ import { BookingsTable } from '../components/BookingsTable.jsx';
 import { EventFormModal } from '../components/EventFormModal.jsx';
 import { RevenueStats } from '../components/RevenueStats.jsx';
 import { SeatLayoutBuilder } from '../components/SeatLayoutBuilder.jsx';
+import { ShowSeatInspectorModal } from '../components/ShowSeatInspectorModal.jsx';
 
 export function AdminDashboardPage() {
   const queryClient = useQueryClient();
@@ -17,6 +18,10 @@ export function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState('events');
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState(null);
+  const [inspectingShowId, setInspectingShowId] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState(() =>
+    new Date().toISOString().slice(0, 7)
+  );
 
   // Schedule Show state
   const [showEventId, setShowEventId] = useState('');
@@ -45,8 +50,8 @@ export function AdminDashboardPage() {
   });
 
   const analyticsQuery = useQuery({
-    queryKey: queryKeys.adminBookings,
-    queryFn: adminApi.getBookingsAnalytics,
+    queryKey: [...queryKeys.adminBookings, selectedMonth],
+    queryFn: () => adminApi.getBookingsAnalytics(selectedMonth),
   });
 
   const saveEventMutation = useMutation({
@@ -130,6 +135,16 @@ export function AdminDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 shadow-sm">
+            <span className="text-xs font-medium text-bms-muted">Month:</span>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="text-xs font-semibold text-bms-text focus:outline-none"
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => purgeCacheMutation.mutate()}
@@ -156,7 +171,7 @@ export function AdminDashboardPage() {
 
       {/* KPI Stats */}
       <div className="mt-6">
-        <RevenueStats stats={analyticsQuery.data?.stats} />
+        <RevenueStats stats={analyticsQuery.data?.stats} selectedMonth={selectedMonth} />
       </div>
 
       {/* Navigation Tabs */}
@@ -334,6 +349,7 @@ export function AdminDashboardPage() {
                         <th className="px-3 py-2.5">Date &amp; Time</th>
                         <th className="px-3 py-2.5">Format / Lang</th>
                         <th className="px-3 py-2.5">Seats (Booked / Total)</th>
+                        <th className="px-3 py-2.5">Live Seat Map</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -352,7 +368,23 @@ export function AdminDashboardPage() {
                             {s.format} · {s.language}
                           </td>
                           <td className="px-3 py-2.5 font-medium text-bms-green">
-                            {s.bookedSeats} / {s.totalSeats}
+                            <div>
+                              {s.bookedSeats} / {s.totalSeats}
+                            </div>
+                            {s.bookedSeatIds?.length > 0 && (
+                              <div className="mt-0.5 max-w-[180px] truncate text-[10px] text-bms-muted">
+                                Booked: {s.bookedSeatIds.join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setInspectingShowId(s._id)}
+                              className="inline-flex items-center gap-1 rounded border border-bms-slate/30 px-2.5 py-1 text-[11px] font-semibold text-bms-slate hover:bg-bms-slate hover:text-white"
+                            >
+                              <Eye className="h-3 w-3" /> Inspect Seats
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -408,7 +440,10 @@ export function AdminDashboardPage() {
         )}
 
         {activeTab === 'bookings' && (
-          <BookingsTable bookings={analyticsQuery.data?.bookings || []} />
+          <BookingsTable
+            bookings={analyticsQuery.data?.bookings || []}
+            selectedMonth={selectedMonth}
+          />
         )}
       </div>
 
@@ -418,6 +453,11 @@ export function AdminDashboardPage() {
         onSave={saveEventMutation.mutateAsync}
         initialEvent={editingEvent}
         isSubmitting={saveEventMutation.isPending}
+      />
+
+      <ShowSeatInspectorModal
+        showId={inspectingShowId}
+        onClose={() => setInspectingShowId(null)}
       />
     </div>
   );

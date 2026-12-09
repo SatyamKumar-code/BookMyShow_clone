@@ -36,14 +36,25 @@ export const adminApi = {
     return data.shows;
   },
 
+  async getShowSeatInspector(showId) {
+    const { data } = await apiClient.get(`/admin/shows/${showId}/seats`);
+    return {
+      show: data.show,
+      bookedSeatDetails: data.bookedSeatDetails || {},
+      bookedCustomers: data.bookedCustomers || [],
+    };
+  },
+
   async scheduleShow(payload) {
     const { data } = await apiClient.post('/admin/shows', payload);
     return data.show;
   },
 
-  async getBookingsAnalytics() {
-    const { data } = await apiClient.get('/admin/bookings');
-    return { stats: data.stats, bookings: data.bookings };
+  async getBookingsAnalytics(month) {
+    const { data } = await apiClient.get('/admin/bookings', {
+      params: month ? { month } : {},
+    });
+    return { month: data.month, stats: data.stats, bookings: data.bookings };
   },
 
   async purgeCache() {

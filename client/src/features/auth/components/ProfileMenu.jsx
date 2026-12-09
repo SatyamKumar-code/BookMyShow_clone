@@ -50,14 +50,16 @@ export function ProfileMenu() {
             <p className="truncate text-xs text-bms-muted">{user.email}</p>
           </div>
 
-          <Link
-            to="/bookings"
-            onClick={() => setOpen(false)}
-            className="flex items-center gap-2.5 px-4 py-2 text-sm hover:bg-gray-50"
-          >
-            <Ticket className="h-4 w-4 text-bms-muted" />
-            My Bookings
-          </Link>
+          {!isAdmin && (
+            <Link
+              to="/bookings"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-4 py-2 text-sm hover:bg-gray-50"
+            >
+              <Ticket className="h-4 w-4 text-bms-muted" />
+              My Bookings
+            </Link>
+          )}
 
           {isAdmin && (
             <Link

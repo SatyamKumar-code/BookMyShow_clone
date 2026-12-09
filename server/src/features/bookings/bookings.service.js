@@ -13,6 +13,44 @@ const LOCK_TTL_SECONDS = 300;
 const LOCK_TTL_MS = LOCK_TTL_SECONDS * 1000;
 const MAX_SEATS_PER_BOOKING = 6;
 const CONVENIENCE_FEE_RATE = 0.08;
+const CANCELLATION_FEE_RATE = 0.2;
+
+export function calculateCancellationBreakdown(booking) {
+  const subtotal = Number(booking.subtotal) || 0;
+  const convenienceFee = Number(booking.convenienceFee) || 0;
+  const totalAmount = Number(booking.totalAmount) || subtotal + convenienceFee;
+  const cancellationFee = Math.round(subtotal * CANCELLATION_FEE_RATE);
+  const refundAmount = Math.max(0, subtotal - cancellationFee);
+  return {
+    totalPaid: totalAmount,
+    cancellationFee,
+    nonRefundableFee: convenienceFee,
+    refundAmount,
+    retainedAmount: totalAmount - refundAmount,
+  };
+}
+
+function enrichBookingLifecycle(booking, { isAdmin = false } = {}) {
+  const now = new Date();
+  const showStart = booking.showId?.startTime ? new Date(booking.showId.startTime) : null;
+  let lifecycleStatus = 'upcoming';
+
+  if (booking.paymentStatus === 'refunded') {
+    lifecycleStatus = 'cancelled';
+  } else if (showStart && showStart <= now) {
+    lifecycleStatus = 'past';
+  }
+
+  return {
+    ...booking,
+    lifecycleStatus,
+    canCancel: !isAdmin && booking.paymentStatus === 'paid' && lifecycleStatus === 'upcoming',
+    refundPreview:
+      !isAdmin && booking.paymentStatus === 'paid' && lifecycleStatus === 'upcoming'
+        ? calculateCancellationBreakdown(booking)
+        : null,
+  };
+}
 
 function getRazorpayClient() {
   if (env.razorpayKeyId && env.razorpayKeySecret) {
@@ -340,6 +378,8 @@ export async function verifyPaymentAndConfirmBooking({
   razorpayOrderId,
   razorpayPaymentId,
   razorpaySignature,
+  paymentMethod,
+  paymentMethodLabel,
   userId,
   io,
 }) {
@@ -429,7 +469,29 @@ export async function verifyPaymentAndConfirmBooking({
     },
   });
 
+  let resolvedMethod = paymentMethod || 'upi';
+  let resolvedMethodLabel = paymentMethodLabel || 'UPI (Google Pay / PhonePe)';
+
+  if (isRazorpayConfigured && razorpayPaymentId) {
+    try {
+      const razorpay = getRazorpayClient();
+      const paymentInfo = await razorpay.payments.fetch(razorpayPaymentId);
+      if (paymentInfo?.method) {
+        const validMethods = ['upi', 'card', 'netbanking', 'wallet'];
+        resolvedMethod = validMethods.includes(paymentInfo.method)
+          ? paymentInfo.method
+          : 'razorpay';
+        resolvedMethodLabel = `${paymentInfo.method.toUpperCase()} (Razorpay Original Source)`;
+      }
+    } catch {
+      resolvedMethod = 'razorpay';
+      resolvedMethodLabel = 'Razorpay Original Payment Source';
+    }
+  }
+
   booking.paymentStatus = 'paid';
+  booking.paymentMethod = resolvedMethod;
+  booking.paymentMethodLabel = resolvedMethodLabel;
   booking.razorpayPaymentId =
     razorpayPaymentId || `pay_sim_${crypto.randomBytes(6).toString('hex')}`;
   booking.qrCodeDataUrl = qrCodeDataUrl;
@@ -438,16 +500,122 @@ export async function verifyPaymentAndConfirmBooking({
   await clearRedisSeatLockShadow(showId, seatIds);
   emitSeatBooked(io, showId, { seatIds });
 
-  return { booking: booking.toObject() };
+  return { booking: enrichBookingLifecycle(booking.toObject()) };
+}
+
+/**
+ * Cancel a paid booking before showtime, deduct cancellation fee,
+ * refund net amount to the original payment method, and release seats in real time.
+ */
+export async function cancelBooking({ bookingCode, reason = '', userId, io }) {
+  const booking = await Booking.findOne({ bookingCode })
+    .populate('eventId', 'title posterUrl category')
+    .populate('venueId', 'name city address screenName')
+    .populate('showId', 'startTime format language');
+
+  if (!booking) {
+    throw new AppError('Booking not found', 404);
+  }
+  if (booking.userId.toString() !== userId) {
+    throw new AppError('Forbidden: you can only cancel your own booking', 403);
+  }
+  if (booking.paymentStatus === 'refunded') {
+    throw new AppError('This booking has already been cancelled and refunded', 400);
+  }
+  if (booking.paymentStatus !== 'paid') {
+    throw new AppError('Only confirmed paid bookings can be cancelled', 400);
+  }
+
+  const now = new Date();
+  if (!booking.showId?.startTime || new Date(booking.showId.startTime) <= now) {
+    throw new AppError(
+      'Show has already started or completed. Tickets cannot be cancelled after showtime.',
+      400
+    );
+  }
+
+  const breakdown = calculateCancellationBreakdown(booking);
+  let razorpayRefundId = `rfnd_sim_${crypto.randomBytes(6).toString('hex')}`;
+
+  const razorpay = getRazorpayClient();
+  const isLivePayment =
+    Boolean(razorpay) &&
+    booking.razorpayPaymentId &&
+    !booking.razorpayPaymentId.startsWith('pay_sim_');
+
+  if (isLivePayment && breakdown.refundAmount > 0) {
+    try {
+      const refundRes = await razorpay.payments.refund(booking.razorpayPaymentId, {
+        amount: breakdown.refundAmount * 100,
+        notes: {
+          bookingCode: booking.bookingCode,
+          reason: reason || 'User cancelled before showtime',
+        },
+      });
+      razorpayRefundId = refundRes.id;
+    } catch (err) {
+      throw new AppError(
+        `Original payment refund failed: ${err?.error?.description || err.message}`,
+        502
+      );
+    }
+  }
+
+  const seatIds = booking.seats.map((s) => s.seatId);
+  const showId = booking.showId._id.toString();
+
+  await Show.updateOne(
+    { _id: showId },
+    {
+      $set: {
+        'seats.$[target].status': 'available',
+        'seats.$[target].lockedBy': null,
+        'seats.$[target].lockExpiresAt': null,
+      },
+    },
+    {
+      arrayFilters: [
+        {
+          'target.seatId': { $in: seatIds },
+          'target.status': 'booked',
+        },
+      ],
+    }
+  );
+
+  booking.paymentStatus = 'refunded';
+  booking.cancellationFee = breakdown.cancellationFee;
+  booking.refundAmount = breakdown.refundAmount;
+  booking.refundStatus = 'processed';
+  booking.razorpayRefundId = razorpayRefundId;
+  booking.cancelledAt = now;
+  booking.cancellationReason = String(reason || '').trim().slice(0, 200);
+  await booking.save();
+
+  emitSeatUnlocked(io, showId, { seatIds });
+
+  return {
+    booking: enrichBookingLifecycle(booking.toObject()),
+    refundSummary: {
+      ...breakdown,
+      razorpayRefundId,
+      refundedTo: booking.paymentMethodLabel || 'Original Payment Method',
+    },
+  };
 }
 
 export async function getMyBookings(userId) {
-  return Booking.find({ userId, paymentStatus: 'paid' })
+  const bookings = await Booking.find({
+    userId,
+    paymentStatus: { $in: ['paid', 'refunded'] },
+  })
     .populate('eventId', 'title posterUrl category')
     .populate('venueId', 'name city screenName')
     .populate('showId', 'startTime format language')
     .sort({ createdAt: -1 })
     .lean();
+
+  return bookings.map(enrichBookingLifecycle);
 }
 
 export async function getBookingByCode(bookingCode, user) {
@@ -465,5 +633,5 @@ export async function getBookingByCode(bookingCode, user) {
     throw new AppError('Forbidden: you cannot view this ticket', 403);
   }
 
-  return booking;
+  return enrichBookingLifecycle(booking, { isAdmin: user.role === 'admin' });
 }

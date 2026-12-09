@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CheckCircle2, Clock, LayoutDashboard, MapPin, Printer, Ticket } from 'lucide-react';
+import { Ban, CheckCircle2, Clock, LayoutDashboard, MapPin, Printer, Share2, Ticket } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
@@ -28,6 +28,7 @@ export function TicketPage() {
       setCancelOpen(false);
       queryClient.setQueryData(queryKeys.bookingDetail(bookingCode), res.booking);
       queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'wallet'] });
       showToast(
         `Ticket cancelled. ${formatCurrency(res.refundSummary.refundAmount)} refunded to ${res.refundSummary.refundedTo}.`,
         'success'
@@ -58,7 +59,32 @@ export function TicketPage() {
   const isCancelled = booking.paymentStatus === 'refunded';
   const isPastShow = booking.lifecycleStatus === 'past';
   const isCheckedIn = booking.entryStatus === 'checked_in';
+  const isPartiallyCheckedIn = booking.entryStatus === 'partially_checked_in';
   const isMissedShow = booking.entryStatus === 'missed';
+
+  async function handleSharePass() {
+    if (!booking) return;
+    const summaryText = `🎬 ${booking.eventId?.title}\n📍 ${booking.venueId?.name} (${booking.venueId?.screenName})\n🗓 ${formatShortDate(
+      booking.showId?.startTime
+    )} at ${formatShowTime(booking.showId?.startTime)}\n💺 Seats: ${booking.seats
+      ?.map((s) => s.seatId)
+      .join(', ')}\n🎟 Booking ID: ${booking.bookingCode}`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `M-Ticket: ${booking.eventId?.title}`,
+          text: summaryText,
+          url: window.location.href,
+        });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(`${summaryText}\n${window.location.href}`);
+        showToast('Ticket summary copied to clipboard!', 'success');
+      }
+    } catch {
+      // User dismissed share sheet
+    }
+  }
 
   return (
     <div className="mx-auto max-w-md px-4 py-10">
@@ -71,6 +97,11 @@ export function TicketPage() {
         <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-emerald-700">
           <CheckCircle2 className="h-5 w-5" />
           Checked In — Entry Verified
+        </div>
+      ) : isPartiallyCheckedIn ? (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-amber-700">
+          <CheckCircle2 className="h-5 w-5" />
+          Partially Checked In ({booking.checkedInSeats?.length || 0}/{booking.seats?.length || 0} seats)
         </div>
       ) : isMissedShow ? (
         <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-orange-700">
@@ -148,7 +179,22 @@ export function TicketPage() {
 
           <p className="text-[11px] text-bms-muted">
             Paid via: <strong className="text-bms-text">{booking.paymentMethodLabel || 'UPI'}</strong>
+            {booking.promoCode && (
+              <span className="ml-2 font-semibold text-bms-green">
+                · Promo {booking.promoCode} (-{formatCurrency(booking.discountAmount)})
+              </span>
+            )}
           </p>
+
+          {booking.snacks?.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+              <p className="font-bold text-amber-950">Pre-ordered Food &amp; Beverages:</p>
+              <p className="mt-0.5 text-amber-900">
+                {booking.snacks.map((s) => `${s.name} × ${s.quantity}`).join(', ')} (
+                {formatCurrency(booking.snacksTotal)})
+              </p>
+            </div>
+          )}
         </div>
 
         {/* QR Code OR Refund Receipt Section */}
@@ -189,11 +235,13 @@ export function TicketPage() {
             <p className="mt-1 text-xs text-bms-muted">
               {isCheckedIn
                 ? 'This ticket has already been scanned and checked in at the gate.'
-                : isMissedShow
-                  ? 'Show half-time has passed without gate check-in. Entry is closed (Missed Show).'
-                  : isPastShow
-                    ? 'This showtime has already concluded.'
-                    : 'Show this QR code at the venue entrance (opens 30 mins before showtime).'}
+                : isPartiallyCheckedIn
+                  ? `Checked in: ${booking.checkedInSeats?.join(', ') || '-'}. Remaining guests can scan this same QR pass at the gate.`
+                  : isMissedShow
+                    ? 'Show half-time has passed without gate check-in. Entry is closed (Missed Show).'
+                    : isPastShow
+                      ? 'This showtime has already concluded.'
+                      : 'Show this QR code at the venue entrance (opens 30 mins before showtime).'}
             </p>
           </div>
         )}
@@ -201,13 +249,22 @@ export function TicketPage() {
 
       <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
         {!isCancelled && (
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
-          >
-            <Printer className="h-3.5 w-3.5" /> Print Ticket
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+            >
+              <Printer className="h-3.5 w-3.5" /> Print Ticket
+            </button>
+            <button
+              type="button"
+              onClick={handleSharePass}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+            >
+              <Share2 className="h-3.5 w-3.5 text-bms-crimson" /> Share Pass
+            </button>
+          </>
         )}
 
         {!isAdmin && booking.canCancel && (

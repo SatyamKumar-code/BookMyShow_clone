@@ -1,5 +1,23 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+
+export function computeLoyaltyTier(points = 0) {
+  const n = Number(points) || 0;
+  if (n >= 1500) return 'Platinum';
+  if (n >= 500) return 'Gold';
+  return 'Silver';
+}
+
+export function generateReferralCode(name = 'BMS') {
+  const prefix =
+    String(name || 'BMS')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 4) || 'USER';
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `BMS${prefix}${suffix}`;
+}
 
 const userSchema = new mongoose.Schema(
   {
@@ -53,6 +71,47 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: 'Mumbai',
     },
+    walletBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    resetOtpHash: {
+      type: String,
+      default: '',
+      select: false,
+    },
+    resetOtpExpiresAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    referralCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+      uppercase: true,
+      trim: true,
+    },
+    referredBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    referralRewarded: {
+      type: Boolean,
+      default: false,
+    },
+    loyaltyPoints: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    loyaltyTier: {
+      type: String,
+      enum: ['Silver', 'Gold', 'Platinum'],
+      default: 'Silver',
+    },
   },
   {
     timestamps: true,
@@ -60,6 +119,11 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.pre('save', async function hashPasswordIfModified(next) {
+  if (!this.referralCode && this.role === 'user') {
+    this.referralCode = generateReferralCode(this.name);
+  }
+  this.loyaltyTier = computeLoyaltyTier(this.loyaltyPoints);
+
   if (!this.isModified('passwordHash')) {
     return next();
   }
@@ -102,6 +166,10 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     assignedVenue,
     gateLabel: this.gateLabel || 'Main Gate',
     preferredCity: this.preferredCity,
+    walletBalance: Number(this.walletBalance) || 0,
+    referralCode: this.referralCode || null,
+    loyaltyPoints: Number(this.loyaltyPoints) || 0,
+    loyaltyTier: this.loyaltyTier || computeLoyaltyTier(this.loyaltyPoints),
     createdAt: this.createdAt,
   };
 };

@@ -79,6 +79,7 @@ export async function syncMissedBookingsForExpiredHalftime(now = new Date()) {
 export function resolveEffectiveEntryStatus(booking, now = new Date()) {
   if (booking.paymentStatus === 'refunded') return 'cancelled';
   if (booking.entryStatus === 'checked_in') return 'checked_in';
+  if (booking.entryStatus === 'partially_checked_in') return 'partially_checked_in';
   if (booking.entryStatus === 'missed') return 'missed';
 
   if (booking.showId?.startTime) {

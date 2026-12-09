@@ -5,6 +5,8 @@ import { User } from './features/auth/auth.model.js';
 import { Event } from './features/events/event.model.js';
 import { Venue } from './features/events/venue.model.js';
 import { generateSeatsFromLayout, Show } from './features/events/show.model.js';
+import { PromoCode } from './features/bookings/promoCode.model.js';
+import { SnackItem } from './features/bookings/snackItem.model.js';
 import { invalidateEventsCache } from './features/admin/admin.service.js';
 
 async function runSeed() {
@@ -102,6 +104,7 @@ async function runSeed() {
       votesCount: 84500,
       posterUrl: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=600&h=900&q=80',
       bannerUrl: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1400&h=600&q=80',
+      trailerUrl: 'https://www.youtube.com/watch?v=zSWdZVtXT7E',
       cities: ['Mumbai', 'Bengaluru', 'Delhi-NCR'],
       isFeatured: true,
     },
@@ -119,6 +122,7 @@ async function runSeed() {
       votesCount: 19200,
       posterUrl: 'https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&w=600&h=900&q=80',
       bannerUrl: 'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=1400&h=600&q=80',
+      trailerUrl: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
       cities: ['Mumbai', 'Delhi-NCR'],
       isFeatured: true,
     },
@@ -136,6 +140,7 @@ async function runSeed() {
       votesCount: 41300,
       posterUrl: 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?auto=format&fit=crop&w=600&h=900&q=80',
       bannerUrl: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1400&h=600&q=80',
+      trailerUrl: 'https://www.youtube.com/watch?v=EXeTwQWrcwY',
       cities: ['Mumbai', 'Bengaluru', 'Delhi-NCR'],
       isFeatured: false,
     },
@@ -227,10 +232,72 @@ async function runSeed() {
   }
 
   await Show.insertMany(showDocs);
+
+  await PromoCode.deleteMany({ code: { $in: ['BMS100', 'WEEKEND20', 'FIRST50'] } });
+  await PromoCode.insertMany([
+    {
+      code: 'BMS100',
+      description: 'Flat ₹100 off on orders above ₹500',
+      discountType: 'flat',
+      discountValue: 100,
+      minOrderAmount: 500,
+      isActive: true,
+    },
+    {
+      code: 'WEEKEND20',
+      description: '20% off up to ₹150 on movie tickets',
+      discountType: 'percent',
+      discountValue: 20,
+      maxDiscount: 150,
+      minOrderAmount: 300,
+      isActive: true,
+    },
+    {
+      code: 'FIRST50',
+      description: 'Flat ₹50 off on any show',
+      discountType: 'flat',
+      discountValue: 50,
+      minOrderAmount: 200,
+      isActive: true,
+    },
+  ]);
+
+  await SnackItem.deleteMany({});
+  await SnackItem.insertMany([
+    {
+      name: 'Classic Salted Popcorn (Large)',
+      category: 'Popcorn',
+      description: 'Freshly popped theater butter-salted popcorn',
+      price: 240,
+      isAvailable: true,
+    },
+    {
+      name: 'Caramel Popcorn & 2 Pepsi Combo',
+      category: 'Combo',
+      description: 'Large caramel tub + two chilled 400ml Pepsi cups',
+      price: 420,
+      isAvailable: true,
+    },
+    {
+      name: 'Loaded Nachos with Cheese Dip',
+      category: 'Snacks',
+      description: 'Crispy corn tortilla chips with warm jalapeno cheese',
+      price: 260,
+      isAvailable: true,
+    },
+    {
+      name: 'Iced Cold Coffee (350ml)',
+      category: 'Beverage',
+      description: 'Chilled espresso blend topped with cream',
+      price: 190,
+      isAvailable: true,
+    },
+  ]);
+
   await invalidateEventsCache();
 
   console.log(
-    `[Seed] Seeded 2 users, ${venues.length} venues, ${events.length} events, and ${showDocs.length} shows.`
+    `[Seed] Seeded 2 users, ${venues.length} venues, ${events.length} events, ${showDocs.length} shows, 3 promos & 4 snacks.`
   );
   console.log('[Seed] Demo Admin: admin@bookmyshow.local / Admin@123');
   console.log('[Seed] Demo User:  user@bookmyshow.local / User@123');

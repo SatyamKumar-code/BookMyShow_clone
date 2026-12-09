@@ -8,10 +8,58 @@ import {
   ImageUp,
   QrCode,
   Search,
+  Users,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { staffApi } from '../api/staffApi.js';
+
+function playScanFeedback(kind, soundEnabled) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      if (kind === 'success') navigator.vibrate(90);
+      else if (kind === 'warn') navigator.vibrate([70, 50, 70]);
+      else navigator.vibrate([120, 60, 120]);
+    }
+
+    if (!soundEnabled || typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const playTone = (freq, startOffset, duration, type = 'sine', gainVal = 0.14) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+      gain.gain.setValueAtTime(gainVal, ctx.currentTime + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + startOffset);
+      osc.stop(ctx.currentTime + startOffset + duration);
+    };
+
+    if (kind === 'success') {
+      playTone(880, 0, 0.12, 'sine');
+      playTone(1174.66, 0.11, 0.18, 'sine');
+    } else if (kind === 'warn') {
+      playTone(587.33, 0, 0.14, 'triangle');
+      playTone(587.33, 0.18, 0.14, 'triangle');
+    } else {
+      playTone(220, 0, 0.22, 'sawtooth', 0.12);
+      playTone(165, 0.22, 0.26, 'sawtooth', 0.12);
+    }
+
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 800);
+  } catch {
+    // Audio / vibration APIs may be blocked in background tabs or unsupported devices
+  }
+}
 
 export function QrTicketScanner({ onScanComplete }) {
   const scannerElementId = useId().replace(/:/g, '_');
@@ -22,6 +70,10 @@ export function QrTicketScanner({ onScanComplete }) {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [manualInput, setManualInput] = useState('');
+  const [lastSubmittedPayload, setLastSubmittedPayload] = useState('');
+  const [partialMode, setPartialMode] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [selectedSeatsForCheckIn, setSelectedSeatsForCheckIn] = useState([]);
   const [isValidating, setIsValidating] = useState(false);
   const [scanResult, setScanResult] = useState(null);
 
@@ -47,18 +99,36 @@ export function QrTicketScanner({ onScanComplete }) {
     };
   }, []);
 
-  async function submitPayload(rawPayload) {
+  async function submitPayload(rawPayload, overrideOptions = null) {
     const trimmed = String(rawPayload || '').trim();
     if (!trimmed) return;
 
+    setLastSubmittedPayload(trimmed);
     setIsValidating(true);
     try {
-      const result = await staffApi.scanTicket(trimmed);
+      const options = overrideOptions || (partialMode ? { previewOnly: true } : {});
+      const result = await staffApi.scanTicket(trimmed, options);
       setScanResult(result);
-      if (onScanComplete) {
+
+      if (result.ticket?.remainingSeats?.length) {
+        setSelectedSeatsForCheckIn(result.ticket.remainingSeats);
+      } else {
+        setSelectedSeatsForCheckIn([]);
+      }
+
+      if (result.valid) {
+        playScanFeedback(result.previewOnly ? 'warn' : 'success', soundEnabled);
+      } else if (result.code === 'TOO_EARLY') {
+        playScanFeedback('warn', soundEnabled);
+      } else {
+        playScanFeedback('error', soundEnabled);
+      }
+
+      if (onScanComplete && !result.previewOnly) {
         onScanComplete(result);
       }
     } catch (err) {
+      playScanFeedback('error', soundEnabled);
       setScanResult({
         valid: false,
         code: 'ERROR',
@@ -68,6 +138,20 @@ export function QrTicketScanner({ onScanComplete }) {
     } finally {
       setIsValidating(false);
     }
+  }
+
+  function toggleSeatForPartialCheckIn(seatId) {
+    setSelectedSeatsForCheckIn((prev) =>
+      prev.includes(seatId) ? prev.filter((id) => id !== seatId) : [...prev, seatId]
+    );
+  }
+
+  function handlePartialCheckInSubmit() {
+    if (!lastSubmittedPayload || selectedSeatsForCheckIn.length === 0) return;
+    submitPayload(lastSubmittedPayload, {
+      seatsToCheckIn: selectedSeatsForCheckIn,
+      previewOnly: false,
+    });
   }
 
   async function startCamera() {
@@ -138,8 +222,8 @@ export function QrTicketScanner({ onScanComplete }) {
     submitPayload(manualInput);
   }
 
-  const isTooEarly = scanResult?.code === 'TOO_EARLY';
-  const resultTheme = scanResult?.valid
+  const isTooEarly = scanResult?.code === 'TOO_EARLY' || scanResult?.code === 'READY_FOR_PARTIAL';
+  const resultTheme = scanResult?.valid && !scanResult?.previewOnly
     ? 'border-bms-green bg-emerald-50 text-emerald-950'
     : isTooEarly
       ? 'border-amber-400 bg-amber-50 text-amber-950'
@@ -162,6 +246,29 @@ export function QrTicketScanner({ onScanComplete }) {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              title={soundEnabled ? 'Mute scan chimes' : 'Enable scan chimes'}
+              className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-bms-text hover:bg-gray-50"
+            >
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-bms-green" /> : <VolumeX className="h-3.5 w-3.5 text-gray-400" />}
+              {soundEnabled ? 'Sound On' : 'Muted'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPartialMode((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
+                partialMode
+                  ? 'border-amber-500 bg-amber-50 text-amber-900'
+                  : 'border-gray-300 bg-white text-bms-text hover:bg-gray-50'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              {partialMode ? 'Partial Group Mode: ON' : 'Instant Full Scan'}
+            </button>
+
             {cameraActive ? (
               <button
                 type="button"
@@ -265,11 +372,17 @@ export function QrTicketScanner({ onScanComplete }) {
               <div className="flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-bold uppercase tracking-wide">
-                    {scanResult.valid
-                      ? 'Valid Ticket — Entry Granted'
-                      : scanResult.code === 'WRONG_VENUE'
-                        ? 'Wrong Venue — Access Denied'
-                        : scanResult.code.replace(/_/g, ' ')}
+                    {scanResult.code === 'READY_FOR_PARTIAL'
+                      ? 'Select Arriving Seats'
+                      : scanResult.code === 'PARTIAL_ENTRY'
+                        ? 'Partial Group Entry Granted'
+                        : scanResult.valid
+                          ? 'Valid Ticket — Entry Granted'
+                          : scanResult.code === 'FORGED_QR'
+                            ? 'Forged QR — Security Alert'
+                            : scanResult.code === 'WRONG_VENUE'
+                              ? 'Wrong Venue — Access Denied'
+                              : scanResult.code.replace(/_/g, ' ')}
                   </span>
                   {scanResult.ticket?.bookingCode && (
                     <span className="rounded bg-white/80 px-2 py-0.5 font-mono text-xs font-bold">
@@ -308,6 +421,52 @@ export function QrTicketScanner({ onScanComplete }) {
                     {scanResult.ticket.seats?.join(', ')}
                   </span>
                 </div>
+
+                {(scanResult.ticket.checkedInSeats?.length > 0 ||
+                  (scanResult.previewOnly && scanResult.ticket.remainingSeats?.length > 0)) && (
+                  <div className="border-t border-gray-100 pt-2.5 space-y-2">
+                    {scanResult.ticket.checkedInSeats?.length > 0 && (
+                      <p className="text-[11px] font-semibold text-emerald-700">
+                        Already Checked In: {scanResult.ticket.checkedInSeats.join(', ')}
+                      </p>
+                    )}
+
+                    {scanResult.ticket.remainingSeats?.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold text-bms-text">
+                          Awaiting Entry ({scanResult.ticket.remainingSeats.length}) — select seats arriving now:
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {scanResult.ticket.remainingSeats.map((seatId) => {
+                            const checked = selectedSeatsForCheckIn.includes(seatId);
+                            return (
+                              <button
+                                key={seatId}
+                                type="button"
+                                onClick={() => toggleSeatForPartialCheckIn(seatId)}
+                                className={`rounded border px-2.5 py-1 text-[11px] font-bold transition ${
+                                  checked
+                                    ? 'border-bms-green bg-bms-green text-white'
+                                    : 'border-gray-300 bg-white text-bms-text hover:bg-gray-50'
+                                }`}
+                              >
+                                {seatId}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isValidating || selectedSeatsForCheckIn.length === 0}
+                          onClick={handlePartialCheckInSubmit}
+                          className="w-full rounded-md bg-bms-green px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+                        >
+                          Grant Entry for Selected ({selectedSeatsForCheckIn.length}) Seat(s)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -46,55 +46,69 @@ BookMyShow/
 │           │   └── components/
 │           │       ├── AuthModal.jsx    # Clean BookMyShow-style Login/Register modal
 │           │       └── ProfileMenu.jsx
-│           ├── events/
-│           │   ├── api/eventsApi.js
-│           │   ├── hooks/useEvents.js
-│           │   ├── pages/
-│           │   │   ├── HomePage.jsx     # City hero carousel, genre carousels, filters
-│           │   │   └── EventDetailsPage.jsx # Banner, cast/meta, venue & showtime selector
-│           │   └── components/
-│           │       ├── EventCard.jsx    # 2:3 aspect-ratio poster, rating badge, tags
-│           │       ├── EventCarousel.jsx
-│           │       └── EventFilters.jsx # Language, genre, format, city filters
-│           ├── bookings/
-│           │   ├── api/bookingsApi.js
-│           │   ├── hooks/
-│           │   │   ├── useSeatSocket.js # Real-time Socket.io seat updates
-│           │   │   └── useLockTimer.js  # 5-minute countdown timer
-│           │   ├── pages/
-│           │   │   ├── SeatSelectionPage.jsx # Theater seat map + sticky checkout bar
-│           │   │   ├── CheckoutPage.jsx      # Summary, Razorpay test checkout
-│           │   │   └── TicketPage.jsx        # Booking confirmation & QR code ticket
-│           │   │   └── MyBookingsPage.jsx    # User booking history
-│           │   └── components/
-│           │       ├── TheaterScreen.jsx     # Curved SVG "All eyes this way please"
-│           │       ├── SeatGrid.jsx          # Row-wise grid (A, B, C...) with aisles
-│           │       ├── SeatItem.jsx          # Tooltip + 4 visual states
-│           │       ├── SeatLegend.jsx        # Available, Selected, Locked, Booked
-│           │       └── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
-│           └── admin/
-│               ├── api/adminApi.js
-│               ├── pages/
-│               │   └── AdminDashboardPage.jsx
-│               └── components/
-│                   ├── EventFormModal.jsx    # Create/Edit events & venues
-│                   ├── SeatLayoutBuilder.jsx # Configure rows, aisles, tiers, pricing
-│                   ├── ShowSeatInspectorModal.jsx # Live booked/locked/available seat grid
-│                   ├── StaffManagementPanel.jsx # Create/toggle staff & daily scan report
-│                   ├── BookingsTable.jsx     # Live bookings & lifecycle filter
-│                   └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
-│           └── staff/
-│               ├── api/staffApi.js
-│               ├── pages/
-│               │   └── StaffDashboardPage.jsx # Gate scanner, my scans, 7-day schedule
-│               └── components/
-│                   └── QrTicketScanner.jsx   # Camera + image + manual QR validation
+│       │   ├── events/
+│       │   │   ├── api/eventsApi.js
+│       │   │   ├── hooks/useEvents.js
+│       │   │   ├── pages/
+│       │   │   │   ├── HomePage.jsx     # City hero carousel, genre carousels, filters
+│       │   │   │   └── EventDetailsPage.jsx # Banner, reviews, waitlist & venue showtime pills
+│       │   │   └── components/
+│       │   │       ├── EventCard.jsx    # 2:3 aspect-ratio poster, rating badge, tags
+│       │   │       ├── EventCarousel.jsx
+│       │   │       ├── EventFilters.jsx # Language, genre, format, city filters
+│       │   │       ├── EventReviewsSection.jsx # Verified attendee 1–10 ratings
+│       │   │       └── TrailerModal.jsx # Privacy-safe YouTube trailer modal
+│       │   ├── bookings/
+│       │   │   ├── api/bookingsApi.js
+│       │   │   ├── utils/
+│       │   │   │   └── seatPicker.js    # Contiguous best-seat selector (aisle-aware)
+│       │   │   ├── hooks/
+│       │   │   │   ├── useSeatSocket.js # Real-time Socket.io seat updates
+│       │   │   │   └── useLockTimer.js  # 5-minute countdown timer
+│       │   │   ├── pages/
+│       │   │   │   ├── SeatSelectionPage.jsx # Theater seat map + waitlist + sticky checkout bar
+│       │   │   │   ├── CheckoutPage.jsx      # Promo codes, F&B combos, Razorpay checkout
+│       │   │   │   ├── TicketPage.jsx        # Booking confirmation & HMAC-signed QR code ticket
+│       │   │   │   └── MyBookingsPage.jsx    # User booking history
+│       │   │   └── components/
+│       │       │   ├── TheaterScreen.jsx     # Curved SVG "All eyes this way please"
+│       │       │   ├── SeatGrid.jsx          # Row-wise grid (A, B, C...) with aisles
+│       │       │   ├── SeatItem.jsx          # Tooltip + 5 visual states (incl. blocked hold)
+│       │       │   ├── SeatLegend.jsx        # Available, Selected, Locked, Booked, Blocked
+│       │       │   ├── SeatCountModal.jsx    # "How Many Seats?" quick picker
+│       │       │   └── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
+│       │   └── admin/
+│       │       ├── api/adminApi.js
+│       │       ├── pages/
+│       │       │   └── AdminDashboardPage.jsx
+│       │       └── components/
+│       │           ├── AdminAnalyticsCharts.jsx # Daily revenue, top events, F&B attach rate
+│       │           ├── AuditLogPanel.jsx     # Filterable Admin security audit trail
+│       │           ├── EventFormModal.jsx    # Create/Edit events & venues
+│       │           ├── SeatLayoutBuilder.jsx # Configure rows, aisles, tiers, pricing
+│       │           ├── ShowSeatInspectorModal.jsx # Live seat grid & click-to-block VIP holds
+│       │           ├── PromosAndSnacksPanel.jsx # Manage promo codes & F&B combo items
+│       │           ├── StaffManagementPanel.jsx # Create/transfer staff & daily scan report
+│       │           ├── BookingsTable.jsx     # Live bookings, lifecycle filters & CSV export
+│       │           └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
+│       │   └── staff/
+│       │       ├── api/staffApi.js
+│       │       ├── pages/
+│       │       │   └── StaffDashboardPage.jsx # Gate scanner, my scans, 7-day schedule
+│       │       └── components/
+│       │           └── QrTicketScanner.jsx   # Camera/image QR, partial group check-in & chimes
+│       │   └── notifications/
+│       │       └── components/
+│       │           └── NotificationBell.jsx  # Unread badge & persistent alerts dropdown
 ├── server/                              # Node.js + Express + Socket.io API
 │   ├── Dockerfile
 │   ├── package.json
+│   ├── tests/                           # node:test automated unit & integration suites
 │   └── src/
 │       ├── index.js                     # HTTP + Socket.io server entry & graceful shutdown
 │       ├── app.js                       # Express middlewares, CORS, cookies, routes
+│       ├── services/
+│       │   └── email.service.js         # Nodemailer M-ticket, refund & waitlist emails
 │       ├── config/
 │       │   ├── env.js                   # Validated environment variables
 │       │   ├── db.js                    # MongoDB Mongoose connection
@@ -113,14 +127,21 @@ BookMyShow/
 │           │   ├── auth.middleware.js   # verifyJWT (HttpOnly cookie) & requireRole
 │           │   └── auth.routes.js
 │           ├── events/
-│           │   ├── event.model.js       # Event metadata
+│           │   ├── event.model.js       # Event metadata + trailerUrl
 │           │   ├── venue.model.js       # Venue & auditorium layout templates
-│           │   ├── show.model.js        # Showtime + embedded seat inventory array
+│           │   ├── show.model.js        # Showtime + embedded seat inventory + dynamic pricing flags
+│           │   ├── pricingEngine.js     # Early-bird, high-demand surge & weekend pricing rules
+│           │   ├── review.model.js      # Verified attendee reviews
+│           │   ├── waitlist.model.js    # Sold-out show "Notify Me" subscribers
 │           │   ├── events.controller.js
-│           │   ├── events.service.js    # Redis cache-aside reads
+│           │   ├── events.service.js    # Redis cache-aside reads, reviews & waitlist alerts
 │           │   └── events.routes.js
 │           ├── bookings/
-│           │   ├── booking.model.js     # Confirmed/Pending bookings + QR payload
+│           │   ├── booking.model.js     # Confirmed/Pending bookings + HMAC QR + partial seats
+│           │   ├── walletTransaction.model.js # Instant BMS Wallet credit/debit ledger
+│           │   ├── promoCode.model.js   # Percentage/Flat promo codes
+│           │   ├── snackItem.model.js   # Multiplex F&B catalog
+│           │   ├── qrSecurity.js        # HMAC SHA-256 QR signing & tamper verification
 │           │   ├── entryWindow.js       # 30-min pre-show & half-time window + missed sync
 │           │   ├── bookings.controller.js
 │           │   ├── bookings.service.js  # Atomic findOneAndUpdate seat locking + Razorpay
@@ -130,9 +151,13 @@ BookMyShow/
 │           │   ├── staff.controller.js
 │           │   ├── staff.service.js     # Atomic QR validation, my-scans, 7-day schedule
 │           │   └── staff.routes.js
+│           ├── notifications/
+│           │   ├── notification.model.js # Persistent in-app alert ledger
+│           │   └── notifications.routes.js
 │           └── admin/
+│               ├── auditLog.model.js    # Security audit trail for sensitive admin mutations
 │               ├── admin.controller.js
-│               ├── admin.service.js     # Event/Show CRUD, analytics, Redis invalidation
+│               ├── admin.service.js     # Event/Bulk Show CRUD, conflict guard, charts, CSV export
 │               └── admin.routes.js
 ├── docker-compose.yml                   # 2 Node servers + 1 Redis + 1 Nginx LB
 ├── render.yaml                          # Render Blueprint (Static Site + Web Service)
@@ -155,6 +180,14 @@ BookMyShow/
 | `assignedVenueId` | `ObjectId` (ref `'Venue'`, default `null`) | Assigned Mall / Theater / Venue for Gate Staff |
 | `gateLabel` | `String` (default `'Main Gate'`) | Entry gate / lobby label for Gate Staff |
 | `preferredCity` | `String` (default `'Mumbai'`) | Synced with navbar city |
+| `walletBalance` | `Number` (default `0`, min `0`) | Instant BMS Wallet balance |
+| `resetOtpHash` | `String` (`select: false`) | SHA-256 hash of 6-digit password reset OTP |
+| `resetOtpExpiresAt` | `Date` (`select: false`) | 10-minute reset OTP expiration |
+| `referralCode` | `String` (unique, sparse) | User's unique invite code (e.g. `BMSAARA9F2A`) |
+| `referredBy` | `ObjectId` (ref `'User'`, default `null`) | Inviting friend reference |
+| `referralRewarded` | `Boolean` (default `false`) | Ensures ₹100 bonus fires once on 1st booking |
+| `loyaltyPoints` | `Number` (default `0`) | 1 pt / ₹20 spent |
+| `loyaltyTier` | `String` (`'Silver'` \| `'Gold'` \| `'Platinum'`) | Auto-promoted tier badge |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
 
 ### 2.2 `Event` (`server/src/features/events/event.model.js`)
@@ -173,6 +206,9 @@ BookMyShow/
 | `votesCount` | `Number` (default `0`) | e.g., `12.4K votes` |
 | `posterUrl` | `String` (required) | 2:3 portrait poster |
 | `bannerUrl` | `String` | Wide hero/details backdrop |
+| `trailerUrl` | `String` | Optional YouTube trailer link |
+| `interestedCount` | `Number` (default `0`) | Public watchlist / Interested counter |
+| `interestedUsers` | `[ObjectId]` (`select: false`) | Authenticated user watchlist IDs |
 | `cities` | `[String]` (indexed) | Cities hosting active shows |
 | `isFeatured` | `Boolean` (default `false`) | Hero carousel flag |
 | `isActive` | `Boolean` (default `true`) | Soft delete / archive |
@@ -197,6 +233,9 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `startTime` | `Date` (required, indexed) | Show start timestamp |
 | `format` | `String` | e.g., `'IMAX 2D'` |
 | `language` | `String` | e.g., `'English'` |
+| `isCancelled` | `Boolean` (default `false`) | Emergency show cancellation flag |
+| `cancelReason` | `String` | Admin cancellation note |
+| `cancelledAt` | `Date` | Timestamp of venue cancellation |
 | `seats` | `[SeatSubSchema]` | Embedded seat array (see below) |
 
 **`SeatSubSchema`:**
@@ -208,7 +247,7 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `isAisleAfter` | `Boolean` | UI gap rendering flag |
 | `tier` | `String` | e.g., `'Recliner'`, `'Executive'`, `'Normal'` |
 | `price` | `Number` (required) | Price in INR |
-| `status` | `String` (`'available'` \| `'locked'` \| `'booked'`, default `'available'`) | Seat state |
+| `status` | `String` (`'available'` \| `'locked'` \| `'booked'` \| `'blocked'`, default `'available'`) | Seat state (`blocked` = VIP/Maintenance hold) |
 | `lockedBy` | `ObjectId` (ref `'User'`, default `null`) | Lock owner |
 | `lockExpiresAt` | `Date` (default `null`) | `now + 5 minutes` |
 
@@ -227,6 +266,10 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `eventId` | `ObjectId` (ref `'Event'`) | Snapshot reference |
 | `venueId` | `ObjectId` (ref `'Venue'`) | Snapshot reference |
 | `seats` | `[{ seatId, tier, price }]` | Booked seats |
+| `promoCode` | `String` | Applied uppercase promo code |
+| `discountAmount` | `Number` | Promo discount deducted before convenience fee |
+| `snacks` | `[{ snackId, name, price, quantity }]` | Pre-ordered F&B combos |
+| `snacksTotal` | `Number` | Sum of pre-ordered snacks |
 | `subtotal` | `Number` | Sum of seat prices |
 | `convenienceFee` | `Number` | Platform fee |
 | `totalAmount` | `Number` | Final payable amount |
@@ -234,6 +277,7 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `razorpayOrderId` | `String` | Razorpay test order ID |
 | `razorpayPaymentId` | `String` | Razorpay payment ID |
 | `qrCodeDataUrl` | `String` | Base64 PNG generated via `qrcode` |
+| `qrSignature` | `String` | HMAC SHA-256 signature binding bookingCode, seats & showTime |
 | `paymentMethod` | `String` (`'upi'` \| `'card'` \| `'netbanking'` \| `'wallet'` \| `'razorpay'`) | Original payment rail |
 | `paymentMethodLabel` | `String` | Human-readable source label for refund receipts |
 | `cancellationFee` | `Number` | 20% ticket cancellation charge retained |
@@ -241,8 +285,9 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `refundStatus` | `String` (`'none'` \| `'processed'` \| `'failed'`) | Refund lifecycle status |
 | `razorpayRefundId` | `String` | Razorpay or simulated refund ID |
 | `cancelledAt` | `Date` | Cancellation timestamp |
-| `cancellationReason` | `String` | Optional user reason |
-| `entryStatus` | `String` (`'pending'` \| `'checked_in'` \| `'missed'`) | Gate scan & missed-show lifecycle |
+| `cancellationReason` | `String` | Optional user/venue reason |
+| `entryStatus` | `String` (`'pending'` \| `'partially_checked_in'` \| `'checked_in'` \| `'missed'`) | Gate scan & missed-show lifecycle |
+| `checkedInSeats` | `[String]` | Seat IDs already scanned in (supports partial group entry) |
 | `scannedAt` | `Date` | First valid QR scan timestamp |
 | `scannedBy` | `ObjectId` (ref `'User'`) | Staff/Admin who validated entry |
 | `scannedGateLabel` | `String` | Gate label captured at scan time |
@@ -273,8 +318,10 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 ### Auth (`/api/auth`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Register user, issue `HttpOnly` JWT cookie |
+| `POST` | `/api/auth/register` | Public | Register user (supports optional `referralCode`), issue `HttpOnly` JWT cookie |
 | `POST` | `/api/auth/login` | Public | Authenticate credentials, issue `HttpOnly` JWT cookie |
+| `POST` | `/api/auth/forgot-password` | Public (Rate-Limited) | Generate 6-digit SHA-256 hashed OTP & email reset code |
+| `POST` | `/api/auth/reset-password` | Public (Rate-Limited) | Verify 6-digit email OTP & update password securely |
 | `POST` | `/api/auth/logout` | Authenticated | Clear `HttpOnly` JWT cookie |
 | `GET` | `/api/auth/me` | Authenticated | Return current authenticated user profile |
 | `PATCH` | `/api/auth/city` | Authenticated | Update user's preferred city |
@@ -286,15 +333,31 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `GET` | `/api/events/:id` | Public (Cached) | Get full event details |
 | `GET` | `/api/events/:id/shows` | Public | Get grouped venues & showtimes for an event in a given `city` and `date` |
 | `GET` | `/api/events/shows/:showId/seats` | Public | Get live seat map (lazily auto-expiring stale locks > 5 min) |
+| `GET` | `/api/events/:id/reviews` | Public | Fetch verified attendee reviews + user eligibility status |
+| `POST` | `/api/events/:id/reviews` | Customer (`checked_in` / `partially_checked_in`) | Submit or update verified attendee rating & review |
+| `GET` | `/api/events/:id/interested` | Customer (`!admin/staff`) | Check user's Interested watchlist state & count |
+| `POST` | `/api/events/:id/interested` | Customer (`!admin/staff`) | Toggle Interested 👍 watchlist & invalidate event cache |
+| `POST` | `/api/events/shows/:showId/waitlist` | Customer (`!admin/staff`) | Join sold-out show waitlist for automated seat-opening email alerts |
+
+### Notifications (`/api/notifications`)
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/notifications` | Authenticated | Fetch last 20 persistent alerts & unread count |
+| `PATCH` | `/api/notifications/read-all` | Authenticated | Mark all user notifications read |
+| `PATCH` | `/api/notifications/:id/read` | Authenticated | Mark a single notification read |
 
 ### Bookings (`/api/bookings`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/bookings/lock` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 seats for 5 minutes; broadcast via Socket.io |
 | `POST` | `/api/bookings/unlock` | Customer (`!admin`) | Release user's own locked seats early; broadcast via Socket.io |
-| `POST` | `/api/bookings/create-order` | Customer (`!admin`) | Validate active locks & create Razorpay test order (or simulated test order fallback) |
-| `POST` | `/api/bookings/verify-payment` | Customer (`!admin`) | Verify payment signature, record payment method, mark seats `booked`, generate QR ticket |
-| `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime`, deduct 20% fee, refund original source, release seats |
+| `GET` | `/api/bookings/snacks` | Customer (`!admin`) | List active F&B combos & snacks catalog |
+| `GET` | `/api/bookings/wallet` | Customer (`!admin`) | Fetch BMS Wallet balance, loyalty tier/points, referral code & ledger |
+| `POST` | `/api/bookings/wallet/topup` | Customer (`!admin`, Rate-Limited) | Add ₹100–₹10,000 instant credit to BMS Wallet & log transaction |
+| `POST` | `/api/bookings/validate-promo` | Customer (`!admin`) | Validate promo code against seat subtotal |
+| `POST` | `/api/bookings/create-order` | Customer (`!admin`) | Validate active locks, dynamic prices, promo, F&B & Wallet split; create order |
+| `POST` | `/api/bookings/verify-payment` | Customer (`!admin`) | Verify payment signature, debit wallet atomically, mark seats `booked` & sign QR |
+| `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime` (20% fee original source OR 0% fee Instant BMS Wallet) |
 | `GET` | `/api/bookings/my` | Customer (`!admin`) | List bookings grouped by lifecycle (`upcoming`, `past`, `cancelled`) |
 | `GET` | `/api/bookings/:bookingCode` | User / Admin | Fetch single ticket detail (owner or admin only) |
 
@@ -306,10 +369,21 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `DELETE` | `/api/admin/events/:id` | Admin | Soft-delete event + invalidate Redis cache |
 | `GET` | `/api/admin/venues` | Admin | List venues & saved layout templates |
 | `POST` | `/api/admin/venues` | Admin | Create venue with custom seat grid & pricing tiers |
-| `GET` | `/api/admin/shows` | Admin | List shows with booked seat counts and `bookedSeatIds` |
+| `GET` | `/api/admin/shows` | Admin | List shows with booked/blocked seat counts and `bookedSeatIds` |
 | `GET` | `/api/admin/shows/:showId/seats` | Admin | Inspect live show seat grid & booked customer/booking map |
-| `POST` | `/api/admin/shows` | Admin | Schedule showtime from venue layout + invalidate event cache |
-| `GET` | `/api/admin/bookings?month=YYYY-MM` | Admin | Live bookings + monthly Realized, Cancellable, and Cancelled/Refunded analytics |
+| `POST` | `/api/admin/shows/bulk` | Admin | Bulk-schedule recurring showtimes across date ranges with 20m screen conflict guard |
+| `POST` | `/api/admin/shows` | Admin | Schedule single showtime with screen conflict guard & optional dynamic pricing |
+| `POST` | `/api/admin/shows/:showId/cancel` | Admin | Emergency show cancel: 100% full refund to all paid bookings + emails + release seats |
+| `PATCH` | `/api/admin/shows/:showId/seats/block` | Admin | Toggle `'available'` <-> `'blocked'` VIP/Maintenance seats + `seat:blocked` Socket broadcast |
+| `GET` | `/api/admin/bookings?month=YYYY-MM` | Admin | Live bookings + monthly analytics + box office chart series |
+| `GET` | `/api/admin/bookings/export?month=YYYY-MM` | Admin | Download itemized CSV monthly revenue ledger with 18% GST (CGST/SGST) split |
+| `GET` | `/api/admin/audit-logs` | Admin | Filterable security audit trail of Admin actions |
+| `GET` | `/api/admin/promos` | Admin | List promo codes |
+| `POST` | `/api/admin/promos` | Admin | Create promo code |
+| `PATCH` | `/api/admin/promos/:id` | Admin | Update / toggle promo code |
+| `GET` | `/api/admin/snacks` | Admin | List F&B catalog |
+| `POST` | `/api/admin/snacks` | Admin | Create F&B item |
+| `PATCH` | `/api/admin/snacks/:id` | Admin | Update / toggle F&B item |
 | `GET` | `/api/admin/staff` | Admin | List Gate Staff accounts (supports `?venueId=...`) |
 | `POST` | `/api/admin/staff` | Admin | Create Gate Staff account bound to `assignedVenueId` |
 | `PATCH` | `/api/admin/staff/:id` | Admin | Edit Staff name, transfer `assignedVenueId`, update `gateLabel` & status |
@@ -342,6 +416,7 @@ Clients connect to the origin (`/socket.io`) with `withCredentials: true` so the
 | Server → Room | `seat:locked` | `{ showId, seatIds, lockedBy, lockExpiresAt }` | Turn seats amber/yellow pulse for other users |
 | Server → Room | `seat:unlocked` | `{ showId, seatIds }` | Return seats to available (outlined green) |
 | Server → Room | `seat:booked` | `{ showId, seatIds }` | Permanently disable seats (booked grey) |
+| Server → Room | `seat:blocked` | `{ showId, seatIds }` | Disable seats under Admin VIP/Maintenance Hold |
 
 ---
 

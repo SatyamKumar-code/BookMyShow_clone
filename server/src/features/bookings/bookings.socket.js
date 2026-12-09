@@ -46,3 +46,11 @@ export function emitSeatBooked(io, showId, { seatIds }) {
     seatIds,
   });
 }
+
+export function emitSeatBlocked(io, showId, { seatIds }) {
+  if (!io) return;
+  io.to(getShowRoomName(showId)).emit('seat:blocked', {
+    showId,
+    seatIds,
+  });
+}

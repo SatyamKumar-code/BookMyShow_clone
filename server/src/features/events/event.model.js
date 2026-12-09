@@ -59,12 +59,28 @@ const eventSchema = new mongoose.Schema(
       default: 1200,
       min: 0,
     },
+    interestedCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    interestedUsers: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'User',
+      default: [],
+      select: false,
+    },
     posterUrl: {
       type: String,
       required: [true, 'Poster URL is required'],
       trim: true,
     },
     bannerUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    trailerUrl: {
       type: String,
       trim: true,
       default: '',

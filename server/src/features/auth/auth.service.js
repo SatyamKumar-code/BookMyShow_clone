@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/errorHandler.js';
+import { sendPasswordResetOtpEmail } from '../../services/email.service.js';
 import '../events/venue.model.js';
 import { User } from './auth.model.js';
 
@@ -33,7 +35,15 @@ export function getAuthCookieOptions() {
   };
 }
 
-export async function registerUser({ name, email, password, preferredCity, adminCode, role: requestedRole }) {
+export async function registerUser({
+  name,
+  email,
+  password,
+  preferredCity,
+  adminCode,
+  referralCode,
+  role: requestedRole,
+}) {
   if (requestedRole === 'staff') {
     throw new AppError('Staff accounts can only be created by an Administrator.', 403);
   }
@@ -58,12 +68,26 @@ export async function registerUser({ name, email, password, preferredCity, admin
     role = 'admin';
   }
 
+  let referredByUserId = null;
+  if (role === 'user' && referralCode && String(referralCode).trim()) {
+    const referrer = await User.findOne({
+      referralCode: String(referralCode).trim().toUpperCase(),
+      role: 'user',
+      isActive: { $ne: false },
+    }).select('_id');
+    if (!referrer) {
+      throw new AppError('Invalid referral code. Leave blank or enter a valid friend code.', 400);
+    }
+    referredByUserId = referrer._id;
+  }
+
   const user = await User.create({
     name: name.trim(),
     email: normalizedEmail,
     passwordHash: password,
     role,
     preferredCity: preferredCity?.trim() || 'Mumbai',
+    referredBy: referredByUserId,
   });
 
   const token = signAuthToken(user);
@@ -118,4 +142,87 @@ export async function updatePreferredCity(userId, city) {
     throw new AppError('User account not found', 404);
   }
   return user.toSafeObject();
+}
+
+export function hashResetOtp(otp) {
+  return crypto.createHash('sha256').update(String(otp || '').trim()).digest('hex');
+}
+
+export function verifyResetOtpMatch({
+  expectedHash,
+  expiresAt,
+  candidateOtp,
+  now = new Date(),
+}) {
+  if (!expectedHash || !expiresAt || !candidateOtp) return false;
+  if (new Date(expiresAt).getTime() <= new Date(now).getTime()) return false;
+  const candidateHash = hashResetOtp(candidateOtp);
+  const a = Buffer.from(expectedHash, 'utf8');
+  const b = Buffer.from(candidateHash, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function requestPasswordReset({ email }) {
+  if (!email || !email.trim()) {
+    throw new AppError('Email address is required', 400);
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  const user = await User.findOne({ email: normalizedEmail });
+
+  const genericMessage =
+    'If an account exists for this email, a 6-digit OTP has been sent (valid for 10 minutes).';
+
+  if (!user || user.isActive === false) {
+    return { message: genericMessage };
+  }
+
+  const otpCode = String(crypto.randomInt(100000, 1000000));
+  user.resetOtpHash = hashResetOtp(otpCode);
+  user.resetOtpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  await user.save();
+
+  await sendPasswordResetOtpEmail({
+    toEmail: user.email,
+    userName: user.name,
+    otpCode,
+  });
+
+  const isDevDryRun = !env.isProd && !env.smtpHost;
+  return {
+    message: genericMessage,
+    ...(isDevDryRun ? { devOtpPreview: otpCode } : {}),
+  };
+}
+
+export async function resetPasswordWithOtp({ email, otp, newPassword }) {
+  if (!email || !otp || !newPassword) {
+    throw new AppError('Email, OTP, and new password are required', 400);
+  }
+  if (String(newPassword).length < 6) {
+    throw new AppError('New password must be at least 6 characters long', 400);
+  }
+
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select(
+    '+resetOtpHash +resetOtpExpiresAt'
+  );
+  if (!user) {
+    throw new AppError('Invalid or expired OTP', 400);
+  }
+
+  const valid = verifyResetOtpMatch({
+    expectedHash: user.resetOtpHash,
+    expiresAt: user.resetOtpExpiresAt,
+    candidateOtp: otp,
+  });
+  if (!valid) {
+    throw new AppError('Invalid or expired OTP. Please request a new code.', 400);
+  }
+
+  user.passwordHash = newPassword;
+  user.resetOtpHash = '';
+  user.resetOtpExpiresAt = null;
+  await user.save();
+
+  return { message: 'Password updated cleanly! Please sign in with your new password.' };
 }

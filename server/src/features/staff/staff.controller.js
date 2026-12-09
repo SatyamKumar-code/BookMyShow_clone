@@ -9,6 +9,8 @@ export async function postScanTicket(req, res, next) {
     const result = await scanAndValidateTicket({
       qrPayload: req.body.qrPayload || req.body.bookingCode,
       scannerUser: req.user,
+      seatsToCheckIn: req.body.seatsToCheckIn,
+      previewOnly: Boolean(req.body.previewOnly),
     });
     res.status(200).json({ success: true, ...result });
   } catch (err) {

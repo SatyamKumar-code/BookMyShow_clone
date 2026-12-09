@@ -70,6 +70,16 @@ export function useSeatSocket(showId) {
       }));
     };
 
+    const handleSeatBlocked = ({ showId: evtShowId, seatIds }) => {
+      if (evtShowId !== showId) return;
+      updateSeatStatuses(seatIds, (seat) => ({
+        ...seat,
+        status: 'blocked',
+        lockedBy: null,
+        lockExpiresAt: null,
+      }));
+    };
+
     if (socket.connected) {
       handleConnect();
     }
@@ -79,6 +89,7 @@ export function useSeatSocket(showId) {
     socket.on('seat:locked', handleSeatLocked);
     socket.on('seat:unlocked', handleSeatUnlocked);
     socket.on('seat:booked', handleSeatBooked);
+    socket.on('seat:blocked', handleSeatBlocked);
 
     return () => {
       socket.emit('show:leave', { showId });
@@ -87,6 +98,7 @@ export function useSeatSocket(showId) {
       socket.off('seat:locked', handleSeatLocked);
       socket.off('seat:unlocked', handleSeatUnlocked);
       socket.off('seat:booked', handleSeatBooked);
+      socket.off('seat:blocked', handleSeatBlocked);
     };
   }, [showId, queryClient]);
 

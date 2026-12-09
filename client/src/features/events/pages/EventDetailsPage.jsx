@@ -1,25 +1,58 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Calendar, Clock, MapPin, Star } from 'lucide-react';
+import { ArrowLeft, BellRing, Calendar, Clock, MapPin, Play, Star, ThumbsUp } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
+import { useToast } from '../../../shared/components/Toast.jsx';
 import {
   formatDuration,
   formatShortDate,
   formatShowTime,
   formatVotes,
 } from '../../../shared/utils/formatters.js';
+import { eventsApi } from '../api/eventsApi.js';
+import { EventReviewsSection } from '../components/EventReviewsSection.jsx';
+import { extractYouTubeEmbedUrl, TrailerModal } from '../components/TrailerModal.jsx';
 import { useEventDetailQuery, useEventShowsQuery } from '../hooks/useEvents.js';
 
 export function EventDetailsPage() {
   const { id } = useParams();
-  const { selectedCity } = useAuth();
+  const queryClient = useQueryClient();
+  const { selectedCity, isAuthenticated, user, openAuthModal } = useAuth();
+  const { showToast } = useToast();
 
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedLanguage, setSelectedLanguage] = useState('All');
   const [selectedFormat, setSelectedFormat] = useState('All');
   const [showAllCities, setShowAllCities] = useState(false);
+  const [trailerOpen, setTrailerOpen] = useState(false);
 
   const eventQuery = useEventDetailQuery(id);
+
+  const interestedQuery = useQuery({
+    queryKey: ['events', id, 'interested', user?.id],
+    queryFn: () => eventsApi.getInterestedStatus(id),
+    enabled: Boolean(id && isAuthenticated && user?.role === 'user'),
+  });
+
+  const toggleInterestedMutation = useMutation({
+    mutationFn: () => eventsApi.toggleInterested(id),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['events', id, 'interested'] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      showToast(
+        res.interested ? 'Marked as Interested 👍' : 'Removed from Interested list',
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const waitlistMutation = useMutation({
+    mutationFn: (showId) => eventsApi.joinWaitlist({ showId, seatsWanted: 2 }),
+    onSuccess: (res) => showToast(res.message || 'Joined waitlist!', 'success'),
+    onError: (err) => showToast(err.message, 'error'),
+  });
   const showsQuery = useEventShowsQuery(id, {
     city: showAllCities ? 'All' : selectedCity,
     ...(selectedDate ? { date: selectedDate } : {}),
@@ -119,15 +152,56 @@ export function EventDetailsPage() {
                 {event.title}
               </h1>
 
-              {/* Signature Rating Box */}
-              <div className="mt-4 inline-flex items-center gap-4 rounded-lg bg-[#2B3148] px-4 py-2.5 ring-1 ring-white/10">
-                <div className="flex items-center gap-1.5 text-base font-bold">
-                  <Star className="h-5 w-5 fill-bms-crimson text-bms-crimson" />
-                  <span>{Number(event.rating || 8.5).toFixed(1)}/10</span>
+              {/* Signature Rating Box & Trailer Button */}
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center gap-4 rounded-lg bg-[#2B3148] px-4 py-2.5 ring-1 ring-white/10">
+                  <div className="flex items-center gap-1.5 text-base font-bold">
+                    <Star className="h-5 w-5 fill-bms-crimson text-bms-crimson" />
+                    <span>{Number(event.rating || 8.5).toFixed(1)}/10</span>
+                  </div>
+                  <span className="text-xs text-gray-300">
+                    {formatVotes(event.votesCount)} Votes
+                  </span>
                 </div>
-                <span className="text-xs text-gray-300">
-                  {formatVotes(event.votesCount)} Votes
-                </span>
+
+                {extractYouTubeEmbedUrl(event.trailerUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => setTrailerOpen(true)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-bms-crimson px-4 py-2.5 text-xs font-bold text-white shadow hover:bg-bms-crimson-hover"
+                  >
+                    <Play className="h-4 w-4 fill-white" />
+                    Watch Trailer
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={toggleInterestedMutation.isPending}
+                  onClick={() => {
+                    if (!isAuthenticated) {
+                      openAuthModal('login');
+                      return;
+                    }
+                    toggleInterestedMutation.mutate();
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold transition ${
+                    interestedQuery.data?.interested
+                      ? 'border-bms-green bg-bms-green text-white'
+                      : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  <ThumbsUp
+                    className={`h-4 w-4 ${interestedQuery.data?.interested ? 'fill-white' : ''}`}
+                  />
+                  {interestedQuery.data?.interested ? "I'm Interested" : 'Interested'}
+                  <span>
+                    (
+                    {interestedQuery.data?.interestedCount ??
+                      Number(event.interestedCount || 0)}
+                    )
+                  </span>
+                </button>
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -276,26 +350,57 @@ export function EventDetailsPage() {
                 </div>
 
                 <div className="flex flex-1 flex-wrap gap-3">
-                  {showtimes.map((show) => (
-                    <Link
-                      key={show._id}
-                      to={`/shows/${show._id}/seats`}
-                      className="group flex min-w-[116px] flex-col items-center rounded-md border border-bms-green px-3.5 py-2 text-center transition hover:bg-bms-green hover:text-white"
-                    >
-                      <span className="text-xs font-bold text-bms-green group-hover:text-white">
-                        {formatShowTime(show.startTime)}
-                      </span>
-                      <span className="mt-0.5 text-[10px] text-bms-muted group-hover:text-white/90">
-                        {show.format} · {show.availableCount} left
-                      </span>
-                    </Link>
-                  ))}
+                  {showtimes.map((show) =>
+                    show.availableCount === 0 ? (
+                      <button
+                        key={show._id}
+                        type="button"
+                        onClick={() => {
+                          if (!isAuthenticated) {
+                            openAuthModal('login');
+                            return;
+                          }
+                          waitlistMutation.mutate(show._id);
+                        }}
+                        className="flex min-w-[128px] flex-col items-center rounded-md border border-amber-400 bg-amber-50 px-3.5 py-2 text-center transition hover:bg-amber-100"
+                      >
+                        <span className="text-xs font-bold text-amber-800">
+                          {formatShowTime(show.startTime)}
+                        </span>
+                        <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                          <BellRing className="h-3 w-3" /> Sold Out · Notify Me
+                        </span>
+                      </button>
+                    ) : (
+                      <Link
+                        key={show._id}
+                        to={`/shows/${show._id}/seats`}
+                        className="group flex min-w-[116px] flex-col items-center rounded-md border border-bms-green px-3.5 py-2 text-center transition hover:bg-bms-green hover:text-white"
+                      >
+                        <span className="text-xs font-bold text-bms-green group-hover:text-white">
+                          {formatShowTime(show.startTime)}
+                        </span>
+                        <span className="mt-0.5 text-[10px] text-bms-muted group-hover:text-white/90">
+                          {show.format} · {show.availableCount} left
+                        </span>
+                      </Link>
+                    )
+                  )}
                 </div>
               </div>
             ))}
           </div>
         </div>
       </section>
+
+      <EventReviewsSection eventId={event._id} />
+
+      <TrailerModal
+        isOpen={trailerOpen}
+        onClose={() => setTrailerOpen(false)}
+        title={event.title}
+        trailerUrl={event.trailerUrl}
+      />
     </div>
   );
 }

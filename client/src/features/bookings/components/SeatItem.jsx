@@ -1,8 +1,9 @@
 import { formatCurrency } from '../../../shared/utils/formatters.js';
 
-export function SeatItem({ seat, isSelected, currentUserId, onToggle }) {
+export function SeatItem({ seat, isSelected, currentUserId, viewQuality = '', onToggle }) {
   const now = Date.now();
   const isBooked = seat.status === 'booked';
+  const isBlocked = seat.status === 'blocked';
   const isLockedActive =
     seat.status === 'locked' &&
     seat.lockExpiresAt &&
@@ -12,7 +13,7 @@ export function SeatItem({ seat, isSelected, currentUserId, onToggle }) {
     isLockedActive && currentUserId && seat.lockedBy?.toString() === currentUserId;
   const isLockedByOthers = isLockedActive && !isLockedBySelf;
 
-  const isDisabled = isBooked || isLockedByOthers;
+  const isDisabled = isBooked || isBlocked || isLockedByOthers;
 
   let stateClasses =
     'border-bms-green bg-white text-bms-green hover:bg-bms-green/10 cursor-pointer';
@@ -22,6 +23,9 @@ export function SeatItem({ seat, isSelected, currentUserId, onToggle }) {
   } else if (isLockedByOthers) {
     stateClasses =
       'border-amber-500 bg-amber-100 text-amber-800 animate-pulse cursor-not-allowed';
+  } else if (isBlocked) {
+    stateClasses =
+      'border-slate-400 bg-slate-200 text-slate-500 line-through cursor-not-allowed';
   } else if (isBooked) {
     stateClasses =
       'border-gray-300 bg-bms-booked text-gray-400 cursor-not-allowed';
@@ -41,7 +45,13 @@ export function SeatItem({ seat, isSelected, currentUserId, onToggle }) {
 
       {/* Crisp Hover Tooltip */}
       <div className="pointer-events-none absolute -top-9 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded bg-bms-slate px-2 py-1 text-[10px] font-medium text-white shadow-md group-hover/seat:block">
-        {seat.seatId} · {formatCurrency(seat.price)} · {seat.tier}
+        {isBlocked
+          ? `${seat.seatId} · VIP / Maintenance Hold`
+          : `${seat.seatId} · ${formatCurrency(seat.price)}${
+              seat.basePrice && seat.basePrice !== seat.price
+                ? ` (Base ${formatCurrency(seat.basePrice)})`
+                : ''
+            } · ${seat.tier}${viewQuality ? ` · ${viewQuality}` : ''}`}
       </div>
 
       {seat.isAisleAfter && <div className="w-5 sm:w-7" aria-hidden="true" />}

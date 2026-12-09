@@ -1,7 +1,14 @@
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
+import { sendWaitlistNotificationEmail } from '../../services/email.service.js';
+import { invalidateEventsCache } from '../admin/admin.service.js';
+import { Booking } from '../bookings/booking.model.js';
+import { createInAppNotification } from '../notifications/notification.model.js';
 import { Event } from './event.model.js';
+import { Review } from './review.model.js';
 import { Show } from './show.model.js';
+import { computeDynamicSeatPrice, resolveShowPricingContext } from './pricingEngine.js';
+import { Waitlist } from './waitlist.model.js';
 
 const EVENTS_LIST_TTL_SECONDS = 300;
 const EVENT_DETAIL_TTL_SECONDS = 600;
@@ -122,6 +129,7 @@ export async function getShowsForEvent(eventId, { city, date, language, format }
   const query = {
     eventId: event._id,
     startTime: { $gte: now },
+    isCancelled: { $ne: true },
   };
 
   if (city && city !== 'All') {
@@ -231,6 +239,22 @@ export async function getShowSeats(showId) {
   if (!show) {
     throw new AppError('Showtime not found', 404);
   }
+  if (show.isCancelled) {
+    throw new AppError('This showtime was cancelled by the venue.', 400);
+  }
+
+  const pricingMeta = resolveShowPricingContext(show, now);
+  const dynamicSeats = (show.seats || []).map((seat) => {
+    const computed = computeDynamicSeatPrice({
+      basePrice: seat.price,
+      context: pricingMeta,
+    });
+    return {
+      ...seat,
+      basePrice: computed.basePrice,
+      price: computed.effectivePrice,
+    };
+  });
 
   return {
     show: {
@@ -239,9 +263,210 @@ export async function getShowSeats(showId) {
       city: show.city,
       format: show.format,
       language: show.language,
+      pricingMeta,
       event: show.eventId,
       venue: show.venueId,
-      seats: show.seats,
+      seats: dynamicSeats,
     },
+  };
+}
+
+/**
+ * List verified attendee reviews for an event.
+ */
+export async function getEventReviews(eventId) {
+  const reviews = await Review.find({ eventId }).sort({ createdAt: -1 }).limit(50).lean();
+  const totalReviews = reviews.length;
+  const averageRating =
+    totalReviews > 0
+      ? Number(
+          (reviews.reduce((sum, r) => sum + Number(r.rating), 0) / totalReviews).toFixed(1)
+        )
+      : null;
+
+  return { reviews, totalReviews, averageRating };
+}
+
+/**
+ * Submit or update a review — strictly restricted to attendees who checked in at the venue.
+ */
+export async function submitEventReview({ eventId, user, rating, comment }) {
+  const numRating = Number(rating);
+  if (!numRating || numRating < 1 || numRating > 10) {
+    throw new AppError('Rating must be between 1 and 10', 400);
+  }
+
+  const verifiedBooking = await Booking.findOne({
+    eventId,
+    userId: user.id,
+    paymentStatus: 'paid',
+    entryStatus: { $in: ['checked_in', 'partially_checked_in'] },
+  })
+    .select('_id')
+    .lean();
+
+  if (!verifiedBooking) {
+    throw new AppError(
+      'Only verified attendees whose ticket was scanned at the venue can submit a review.',
+      403
+    );
+  }
+
+  const review = await Review.findOneAndUpdate(
+    { eventId, userId: user.id },
+    {
+      eventId,
+      userId: user.id,
+      bookingId: verifiedBooking._id,
+      userName: user.name,
+      rating: numRating,
+      comment: String(comment || '').trim().slice(0, 500),
+    },
+    { upsert: true, new: true, runValidators: true }
+  ).lean();
+
+  const stats = await Review.aggregate([
+    { $match: { eventId: review.eventId } },
+    {
+      $group: {
+        _id: '$eventId',
+        avgRating: { $avg: '$rating' },
+        count: { $sum: 1 },
+      },
+    },
+  ]);
+
+  if (stats[0]) {
+    await Event.updateOne(
+      { _id: eventId },
+      {
+        $set: {
+          rating: Number(stats[0].avgRating.toFixed(1)),
+        },
+        $inc: { votesCount: 1 },
+      }
+    );
+    await invalidateEventsCache();
+  }
+
+  return review;
+}
+
+/**
+ * Join Waitlist ("Notify Me") when a show is sold out or lacks enough seats.
+ */
+export async function joinShowWaitlist({ showId, user, seatsWanted = 2 }) {
+  const show = await Show.findById(showId).select('seats startTime').lean();
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+  if (show.isCancelled) {
+    throw new AppError('This showtime was cancelled by the venue.', 400);
+  }
+
+  const wanted = Math.min(6, Math.max(1, Number(seatsWanted) || 2));
+  const entry = await Waitlist.findOneAndUpdate(
+    { showId, userId: user.id },
+    {
+      showId,
+      userId: user.id,
+      userName: user.name,
+      email: user.email,
+      seatsWanted: wanted,
+      status: 'waiting',
+      notifiedAt: null,
+    },
+    { upsert: true, new: true, runValidators: true }
+  ).lean();
+
+  return entry;
+}
+
+/**
+ * Notify waitlisted users when seats become free (e.g. after cancellation).
+ */
+export async function notifyWaitlistForShow(showId) {
+  const waitingEntries = await Waitlist.find({ showId, status: 'waiting' }).lean();
+  if (!waitingEntries.length) return 0;
+
+  const show = await Show.findById(showId)
+    .populate('eventId', 'title')
+    .populate('venueId', 'name')
+    .lean();
+
+  if (!show) return 0;
+
+  for (const entry of waitingEntries) {
+    sendWaitlistNotificationEmail({
+      toEmail: entry.email,
+      userName: entry.userName,
+      eventTitle: show.eventId?.title || 'Event',
+      venueName: show.venueId?.name || 'Venue',
+      showStartTime: show.startTime,
+    }).catch(() => {});
+
+    createInAppNotification({
+      userId: entry.userId,
+      type: 'waitlist',
+      title: 'Waitlist Seats Opened!',
+      message: `Seats opened up for ${show.eventId?.title || 'your show'} at ${show.venueId?.name || 'venue'}.`,
+      link: `/shows/${showId}/seats`,
+    });
+  }
+
+  await Waitlist.updateMany(
+    { _id: { $in: waitingEntries.map((e) => e._id) } },
+    { $set: { status: 'notified', notifiedAt: new Date() } }
+  );
+
+  return waitingEntries.length;
+}
+
+export async function getEventInterestedStatus({ eventId, userId }) {
+  const event = await Event.findOne({ _id: eventId, isActive: true })
+    .select('interestedCount interestedUsers')
+    .lean();
+  if (!event) {
+    throw new AppError('Event not found', 404);
+  }
+  const interested = Boolean(
+    userId && (event.interestedUsers || []).some((id) => id.toString() === userId)
+  );
+  return {
+    interested,
+    interestedCount: Number(event.interestedCount) || 0,
+  };
+}
+
+export async function toggleEventInterested({ eventId, userId }) {
+  const event = await Event.findOne({ _id: eventId, isActive: true }).select(
+    'interestedUsers interestedCount'
+  );
+  if (!event) {
+    throw new AppError('Event not found', 404);
+  }
+
+  const alreadyInterested = (event.interestedUsers || []).some(
+    (id) => id.toString() === userId
+  );
+
+  const updated = await Event.findByIdAndUpdate(
+    eventId,
+    alreadyInterested
+      ? { $pull: { interestedUsers: userId } }
+      : { $addToSet: { interestedUsers: userId } },
+    { new: true }
+  ).select('interestedUsers interestedCount');
+
+  const count = updated.interestedUsers.length;
+  if (updated.interestedCount !== count) {
+    updated.interestedCount = count;
+    await updated.save();
+  }
+  await invalidateEventsCache();
+
+  return {
+    interested: !alreadyInterested,
+    interestedCount: count,
   };
 }

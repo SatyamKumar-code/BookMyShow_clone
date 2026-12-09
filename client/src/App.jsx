@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { ToastProvider } from './shared/components/Toast.jsx';
 import { AuthProvider } from './features/auth/context/AuthContext.jsx';
@@ -9,14 +10,54 @@ import {
   ProtectedRoute,
   RoleHomeRedirect,
 } from './shared/components/ProtectedRoute.jsx';
-import { AdminDashboardPage } from './features/admin/pages/AdminDashboardPage.jsx';
 import { HomePage } from './features/events/pages/HomePage.jsx';
-import { EventDetailsPage } from './features/events/pages/EventDetailsPage.jsx';
-import { SeatSelectionPage } from './features/bookings/pages/SeatSelectionPage.jsx';
-import { CheckoutPage } from './features/bookings/pages/CheckoutPage.jsx';
-import { TicketPage } from './features/bookings/pages/TicketPage.jsx';
-import { MyBookingsPage } from './features/bookings/pages/MyBookingsPage.jsx';
-import { StaffDashboardPage } from './features/staff/pages/StaffDashboardPage.jsx';
+
+const EventDetailsPage = lazy(() =>
+  import('./features/events/pages/EventDetailsPage.jsx').then((m) => ({
+    default: m.EventDetailsPage,
+  }))
+);
+const SeatSelectionPage = lazy(() =>
+  import('./features/bookings/pages/SeatSelectionPage.jsx').then((m) => ({
+    default: m.SeatSelectionPage,
+  }))
+);
+const CheckoutPage = lazy(() =>
+  import('./features/bookings/pages/CheckoutPage.jsx').then((m) => ({
+    default: m.CheckoutPage,
+  }))
+);
+const TicketPage = lazy(() =>
+  import('./features/bookings/pages/TicketPage.jsx').then((m) => ({
+    default: m.TicketPage,
+  }))
+);
+const MyBookingsPage = lazy(() =>
+  import('./features/bookings/pages/MyBookingsPage.jsx').then((m) => ({
+    default: m.MyBookingsPage,
+  }))
+);
+const StaffDashboardPage = lazy(() =>
+  import('./features/staff/pages/StaffDashboardPage.jsx').then((m) => ({
+    default: m.StaffDashboardPage,
+  }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./features/admin/pages/AdminDashboardPage.jsx').then((m) => ({
+    default: m.AdminDashboardPage,
+  }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="mx-auto flex max-w-7xl items-center justify-center px-4 py-20">
+      <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white px-5 py-3 shadow-sm">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-bms-crimson border-t-transparent" />
+        <span className="text-xs font-semibold text-bms-muted">Loading page...</span>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -25,7 +66,8 @@ export default function App() {
         <div className="flex min-h-screen flex-col bg-bms-canvas text-bms-text">
           <Navbar />
           <main className="flex-1">
-            <Routes>
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <Routes>
               {/* Customer / Guest Routes (Blocked for Admin & Staff) */}
               <Route
                 path="/"
@@ -100,7 +142,8 @@ export default function App() {
 
               {/* Fallback */}
               <Route path="*" element={<RoleHomeRedirect />} />
-            </Routes>
+              </Routes>
+            </Suspense>
           </main>
           <Footer />
           <AuthModal />

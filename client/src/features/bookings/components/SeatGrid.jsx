@@ -1,13 +1,19 @@
 import { useMemo } from 'react';
 import { formatCurrency } from '../../../shared/utils/formatters.js';
+import { getSeatViewQuality } from '../utils/seatPicker.js';
 import { SeatItem } from './SeatItem.jsx';
 
 export function SeatGrid({ seats, selectedSeatIds, currentUserId, onToggleSeat }) {
-  const tierGroups = useMemo(() => {
+  const { tierGroups, rowOrderMap, maxCol } = useMemo(() => {
     const groups = [];
     const tierMap = new Map();
+    const rowOrder = [];
+    let maxColNum = 1;
 
     for (const seat of seats || []) {
+      if (!rowOrder.includes(seat.row)) rowOrder.push(seat.row);
+      if (Number(seat.number) > maxColNum) maxColNum = Number(seat.number);
+
       const tierKey = `${seat.tier}::${seat.price}`;
       if (!tierMap.has(tierKey)) {
         const group = {
@@ -26,15 +32,23 @@ export function SeatGrid({ seats, selectedSeatIds, currentUserId, onToggleSeat }
       group.rowsMap.get(seat.row).push(seat);
     }
 
-    return groups.map((g) => ({
-      tier: g.tier,
-      price: g.price,
-      rows: Array.from(g.rowsMap.entries()).map(([rowLabel, rowSeats]) => ({
-        rowLabel,
-        seats: rowSeats.sort((a, b) => a.number - b.number),
+    const rMap = new Map(rowOrder.map((r, idx) => [r, idx]));
+
+    return {
+      tierGroups: groups.map((g) => ({
+        tier: g.tier,
+        price: g.price,
+        rows: Array.from(g.rowsMap.entries()).map(([rowLabel, rowSeats]) => ({
+          rowLabel,
+          seats: rowSeats.sort((a, b) => a.number - b.number),
+        })),
       })),
-    }));
+      rowOrderMap: rMap,
+      maxCol: maxColNum,
+    };
   }, [seats]);
+
+  const totalRows = Math.max(1, rowOrderMap.size);
 
   const selectedSet = useMemo(() => new Set(selectedSeatIds), [selectedSeatIds]);
 
@@ -60,6 +74,12 @@ export function SeatGrid({ seats, selectedSeatIds, currentUserId, onToggleSeat }
                         seat={seat}
                         isSelected={selectedSet.has(seat.seatId)}
                         currentUserId={currentUserId}
+                        viewQuality={getSeatViewQuality({
+                          seat,
+                          rowIndex: rowOrderMap.get(row.rowLabel) ?? 0,
+                          totalRows,
+                          maxCol,
+                        })}
                         onToggle={onToggleSeat}
                       />
                     ))}

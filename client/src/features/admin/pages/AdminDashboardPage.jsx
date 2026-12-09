@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarPlus, Edit3, Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Ban, CalendarPlus, Download, Edit3, Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { adminApi } from '../api/adminApi.js';
+import { AdminAnalyticsCharts } from '../components/AdminAnalyticsCharts.jsx';
+import { AuditLogPanel } from '../components/AuditLogPanel.jsx';
 import { BookingsTable } from '../components/BookingsTable.jsx';
 import { EventFormModal } from '../components/EventFormModal.jsx';
 import { RevenueStats } from '../components/RevenueStats.jsx';
 import { SeatLayoutBuilder } from '../components/SeatLayoutBuilder.jsx';
 import { ShowSeatInspectorModal } from '../components/ShowSeatInspectorModal.jsx';
 import { StaffManagementPanel } from '../components/StaffManagementPanel.jsx';
+import { PromosAndSnacksPanel } from '../components/PromosAndSnacksPanel.jsx';
 import { QrTicketScanner } from '../../staff/components/QrTicketScanner.jsx';
 
 export function AdminDashboardPage() {
@@ -26,6 +29,7 @@ export function AdminDashboardPage() {
   );
 
   // Schedule Show state
+  const [scheduleMode, setScheduleMode] = useState('single'); // 'single' | 'bulk'
   const [showEventId, setShowEventId] = useState('');
   const [showVenueId, setShowVenueId] = useState('');
   const [showDateTime, setShowDateTime] = useState(() => {
@@ -33,8 +37,18 @@ export function AdminDashboardPage() {
     d.setMinutes(0, 0, 0);
     return d.toISOString().slice(0, 16);
   });
+  const [bulkStartDate, setBulkStartDate] = useState(() =>
+    new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
+  const [bulkEndDate, setBulkEndDate] = useState(() =>
+    new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
+  const [bulkTimeSlots, setBulkTimeSlots] = useState(['10:30', '14:00', '18:00', '21:15']);
+  const [customSlotInput, setCustomSlotInput] = useState('');
+  const [bulkResult, setBulkResult] = useState(null);
   const [showFormat, setShowFormat] = useState('2D');
   const [showLanguage, setShowLanguage] = useState('English');
+  const [dynamicPricingEnabled, setDynamicPricingEnabled] = useState(false);
 
   const eventsQuery = useQuery({
     queryKey: ['admin', 'events'],
@@ -98,6 +112,22 @@ export function AdminDashboardPage() {
     onError: (err) => showToast(err.message, 'error'),
   });
 
+  const bulkScheduleMutation = useMutation({
+    mutationFn: adminApi.bulkScheduleShows,
+    onSuccess: (res) => {
+      setBulkResult(res);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'shows'] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      showToast(
+        `Bulk scheduled ${res.createdCount} showtime(s)${
+          res.skippedCount > 0 ? ` (${res.skippedCount} conflict(s) skipped)` : '!'
+        }`,
+        res.createdCount > 0 ? 'success' : 'error'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
   const purgeCacheMutation = useMutation({
     mutationFn: adminApi.purgeCache,
     onSuccess: (res) => {
@@ -106,10 +136,55 @@ export function AdminDashboardPage() {
     onError: (err) => showToast(err.message, 'error'),
   });
 
+  const cancelShowMutation = useMutation({
+    mutationFn: ({ showId, reason }) => adminApi.cancelShow(showId, reason),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'shows'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'bookings'] });
+      showToast(
+        `Show cancelled. ${res.refundedBookingsCount} booking(s) refunded (₹${res.totalRefundedAmount}).`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const exportCsvMutation = useMutation({
+    mutationFn: () => adminApi.exportBookingsCsv(selectedMonth),
+    onSuccess: (res) => {
+      showToast(`Exported ${res.filename}`, 'success');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
   function handleScheduleSubmit(e) {
     e.preventDefault();
-    if (!showEventId || !showVenueId || !showDateTime) {
-      showToast('Please select an event, venue, and showtime', 'error');
+    if (!showEventId || !showVenueId) {
+      showToast('Please select an event and venue', 'error');
+      return;
+    }
+
+    if (scheduleMode === 'bulk') {
+      if (!bulkStartDate || !bulkEndDate || bulkTimeSlots.length === 0) {
+        showToast('Please select a date range and at least one time slot', 'error');
+        return;
+      }
+      setBulkResult(null);
+      bulkScheduleMutation.mutate({
+        eventId: showEventId,
+        venueId: showVenueId,
+        startDate: bulkStartDate,
+        endDate: bulkEndDate,
+        timeSlots: bulkTimeSlots,
+        format: showFormat,
+        language: showLanguage,
+        dynamicPricingEnabled,
+      });
+      return;
+    }
+
+    if (!showDateTime) {
+      showToast('Please select a showtime date and time', 'error');
       return;
     }
     scheduleShowMutation.mutate({
@@ -118,7 +193,26 @@ export function AdminDashboardPage() {
       startTime: new Date(showDateTime).toISOString(),
       format: showFormat,
       language: showLanguage,
+      dynamicPricingEnabled,
     });
+  }
+
+  function toggleBulkSlot(slot) {
+    setBulkTimeSlots((prev) =>
+      prev.includes(slot) ? prev.filter((s) => s !== slot) : [...prev, slot].sort()
+    );
+  }
+
+  function handleAddCustomSlot() {
+    const clean = customSlotInput.trim();
+    if (!/^\d{2}:\d{2}$/.test(clean)) {
+      showToast('Enter time slot in HH:MM (24-hr) format, e.g. 16:30', 'error');
+      return;
+    }
+    if (!bulkTimeSlots.includes(clean)) {
+      setBulkTimeSlots((prev) => [...prev, clean].sort());
+    }
+    setCustomSlotInput('');
   }
 
   const events = eventsQuery.data || [];
@@ -146,6 +240,16 @@ export function AdminDashboardPage() {
               className="text-xs font-semibold text-bms-text focus:outline-none"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => exportCsvMutation.mutate()}
+            disabled={exportCsvMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-semibold text-bms-text shadow-sm hover:bg-gray-50 disabled:opacity-60"
+          >
+            <Download className="h-3.5 w-3.5 text-bms-crimson" />
+            {exportCsvMutation.isPending ? 'Exporting CSV...' : 'Export Monthly CSV'}
+          </button>
 
           <button
             type="button"
@@ -183,8 +287,10 @@ export function AdminDashboardPage() {
             { id: 'events', label: `Events & Shows (${events.length})` },
             { id: 'venues', label: `Venues & Seat Grids (${venues.length})` },
             { id: 'bookings', label: 'Live Bookings & Revenue' },
+            { id: 'promos', label: 'Promos & F&B' },
             { id: 'staff', label: 'Staff & Daily Scans' },
             { id: 'scanner', label: 'Gate QR Scanner' },
+            { id: 'audit', label: 'Audit Log' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -269,9 +375,44 @@ export function AdminDashboardPage() {
 
             {/* Schedule Showtime Panel */}
             <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-2">
-                <CalendarPlus className="h-5 w-5 text-bms-crimson" />
-                <h3 className="text-base font-bold text-bms-text">Schedule New Showtime</h3>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <CalendarPlus className="h-5 w-5 text-bms-crimson" />
+                  <div>
+                    <h3 className="text-base font-bold text-bms-text">Schedule Showtimes</h3>
+                    <p className="text-[11px] text-bms-muted">
+                      Screen Conflict Guard automatically blocks overlapping shows on the same auditorium (+20m buffer).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduleMode('single');
+                      setBulkResult(null);
+                    }}
+                    className={`rounded-md px-3 py-1 transition ${
+                      scheduleMode === 'single'
+                        ? 'bg-white text-bms-crimson shadow-sm'
+                        : 'text-bms-muted hover:text-bms-text'
+                    }`}
+                  >
+                    Single Showtime
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('bulk')}
+                    className={`rounded-md px-3 py-1 transition ${
+                      scheduleMode === 'bulk'
+                        ? 'bg-white text-bms-crimson shadow-sm'
+                        : 'text-bms-muted hover:text-bms-text'
+                    }`}
+                  >
+                    Bulk Multi-Day
+                  </button>
+                </div>
               </div>
 
               <form
@@ -308,21 +449,122 @@ export function AdminDashboardPage() {
                   ))}
                 </select>
 
-                <input
-                  type="datetime-local"
-                  value={showDateTime}
-                  onChange={(e) => setShowDateTime(e.target.value)}
-                  className="rounded-md border border-gray-300 px-3 py-2 text-sm"
-                  required
-                />
+                {scheduleMode === 'single' ? (
+                  <>
+                    <input
+                      type="datetime-local"
+                      value={showDateTime}
+                      onChange={(e) => setShowDateTime(e.target.value)}
+                      className="rounded-md border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
 
-                <button
-                  type="submit"
-                  disabled={scheduleShowMutation.isPending}
-                  className="rounded-md bg-bms-slate px-4 py-2 text-sm font-semibold text-white hover:bg-bms-slate-dark disabled:opacity-60"
-                >
-                  {scheduleShowMutation.isPending ? 'Scheduling...' : 'Add Showtime'}
-                </button>
+                    <button
+                      type="submit"
+                      disabled={scheduleShowMutation.isPending}
+                      className="rounded-md bg-bms-slate px-4 py-2 text-sm font-semibold text-white hover:bg-bms-slate-dark disabled:opacity-60"
+                    >
+                      {scheduleShowMutation.isPending ? 'Scheduling...' : 'Add Showtime'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="date"
+                      value={bulkStartDate}
+                      onChange={(e) => setBulkStartDate(e.target.value)}
+                      aria-label="Bulk start date"
+                      className="rounded-md border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
+                    <input
+                      type="date"
+                      value={bulkEndDate}
+                      onChange={(e) => setBulkEndDate(e.target.value)}
+                      aria-label="Bulk end date"
+                      className="rounded-md border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
+                  </>
+                )}
+
+                {scheduleMode === 'bulk' && (
+                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3 sm:col-span-2 lg:col-span-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-bms-text">
+                        Daily Showtime Slots ({bulkTimeSlots.length} selected):
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="time"
+                          value={customSlotInput}
+                          onChange={(e) => setCustomSlotInput(e.target.value)}
+                          className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddCustomSlot}
+                          className="rounded border border-bms-slate/40 bg-white px-2.5 py-1 text-xs font-semibold text-bms-slate hover:bg-bms-slate hover:text-white"
+                        >
+                          + Add Slot
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {[...new Set(['10:30', '14:00', '18:00', '21:15', ...bulkTimeSlots])]
+                        .sort()
+                        .map((slot) => {
+                          const active = bulkTimeSlots.includes(slot);
+                          return (
+                            <button
+                              key={slot}
+                              type="button"
+                              onClick={() => toggleBulkSlot(slot)}
+                              className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                                active
+                                  ? 'border-bms-crimson bg-bms-crimson text-white'
+                                  : 'border-gray-300 bg-white text-bms-muted hover:text-bms-text'
+                              }`}
+                            >
+                              {slot}
+                            </button>
+                          );
+                        })}
+                    </div>
+
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="submit"
+                        disabled={bulkScheduleMutation.isPending}
+                        className="rounded-md bg-bms-crimson px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-bms-crimson-hover disabled:opacity-60"
+                      >
+                        {bulkScheduleMutation.isPending
+                          ? 'Scheduling Shows...'
+                          : 'Bulk Schedule Showtimes'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {bulkResult && (
+                  <div className="rounded-lg border border-bms-slate/20 bg-bms-canvas/60 px-4 py-3 text-xs sm:col-span-2 lg:col-span-6">
+                    <p className="font-bold text-bms-text">
+                      Created <span className="text-bms-green">{bulkResult.createdCount}</span> showtime(s) · Skipped{' '}
+                      <span className="text-bms-crimson">{bulkResult.skippedCount}</span> screen conflict(s)
+                    </p>
+                    {bulkResult.skippedConflicts?.length > 0 && (
+                      <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-bms-muted">
+                        {bulkResult.skippedConflicts.slice(0, 5).map((c, idx) => (
+                          <li key={idx}>
+                            {formatShortDate(c.startTime)} {formatShowTime(c.startTime)} conflicted with{' '}
+                            <strong>{c.conflictWith}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
                   <input
@@ -340,6 +582,21 @@ export function AdminDashboardPage() {
                     className="w-1/2 rounded-md border border-gray-300 px-3 py-1.5 text-xs"
                   />
                 </div>
+
+                <label className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-bms-text sm:col-span-2 lg:col-span-3">
+                  <input
+                    type="checkbox"
+                    checked={dynamicPricingEnabled}
+                    onChange={(e) => setDynamicPricingEnabled(e.target.checked)}
+                    className="rounded text-bms-crimson focus:ring-bms-crimson"
+                  />
+                  <span>
+                    Enable Smart Dynamic Pricing{' '}
+                    <span className="text-[11px] text-bms-muted">
+                      (Early-Bird -15% &gt;48h · Filling Fast +15% ≥70% · Weekend +10%)
+                    </span>
+                  </span>
+                </label>
               </form>
 
               {/* Upcoming Scheduled Shows */}
@@ -353,14 +610,21 @@ export function AdminDashboardPage() {
                         <th className="px-3 py-2.5">Date &amp; Time</th>
                         <th className="px-3 py-2.5">Format / Lang</th>
                         <th className="px-3 py-2.5">Seats (Booked / Total)</th>
-                        <th className="px-3 py-2.5">Live Seat Map</th>
+                        <th className="px-3 py-2.5">Live Seat Map &amp; Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {shows.slice(0, 12).map((s) => (
-                        <tr key={s._id}>
+                        <tr key={s._id} className={s.isCancelled ? 'bg-red-50/40' : ''}>
                           <td className="px-3 py-2.5 font-semibold text-bms-text">
-                            {s.event?.title || 'Event'}
+                            <div className="flex items-center gap-2">
+                              <span>{s.event?.title || 'Event'}</span>
+                              {s.isCancelled && (
+                                <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                  Cancelled
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-bms-muted">
                             {s.venue?.name} ({s.city})
@@ -374,6 +638,11 @@ export function AdminDashboardPage() {
                           <td className="px-3 py-2.5 font-medium text-bms-green">
                             <div>
                               {s.bookedSeats} / {s.totalSeats}
+                              {s.blockedSeats > 0 && (
+                                <span className="ml-1.5 text-[10px] text-slate-600">
+                                  ({s.blockedSeats} blocked)
+                                </span>
+                              )}
                             </div>
                             {s.bookedSeatIds?.length > 0 && (
                               <div className="mt-0.5 max-w-[180px] truncate text-[10px] text-bms-muted">
@@ -382,13 +651,33 @@ export function AdminDashboardPage() {
                             )}
                           </td>
                           <td className="px-3 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => setInspectingShowId(s._id)}
-                              className="inline-flex items-center gap-1 rounded border border-bms-slate/30 px-2.5 py-1 text-[11px] font-semibold text-bms-slate hover:bg-bms-slate hover:text-white"
-                            >
-                              <Eye className="h-3 w-3" /> Inspect Seats
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setInspectingShowId(s._id)}
+                                className="inline-flex items-center gap-1 rounded border border-bms-slate/30 px-2.5 py-1 text-[11px] font-semibold text-bms-slate hover:bg-bms-slate hover:text-white"
+                              >
+                                <Eye className="h-3 w-3" /> Inspect Seats
+                              </button>
+                              {!s.isCancelled && (
+                                <button
+                                  type="button"
+                                  disabled={cancelShowMutation.isPending}
+                                  onClick={() => {
+                                    const reason = window.prompt(
+                                      `Cancel "${s.event?.title || 'Show'}" and issue 100% refund to all booked customers? Enter cancellation reason:`,
+                                      'Technical maintenance / unavoidable circumstances'
+                                    );
+                                    if (reason !== null) {
+                                      cancelShowMutation.mutate({ showId: s._id, reason });
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-600 hover:text-white disabled:opacity-50"
+                                >
+                                  <Ban className="h-3 w-3" /> Cancel Show
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -444,11 +733,21 @@ export function AdminDashboardPage() {
         )}
 
         {activeTab === 'bookings' && (
-          <BookingsTable
-            bookings={analyticsQuery.data?.bookings || []}
-            selectedMonth={selectedMonth}
-          />
+          <div className="space-y-6">
+            <AdminAnalyticsCharts
+              charts={analyticsQuery.data?.charts}
+              selectedMonth={selectedMonth}
+            />
+            <BookingsTable
+              bookings={analyticsQuery.data?.bookings || []}
+              selectedMonth={selectedMonth}
+              onExportCsv={() => exportCsvMutation.mutate()}
+              isExportingCsv={exportCsvMutation.isPending}
+            />
+          </div>
         )}
+
+        {activeTab === 'promos' && <PromosAndSnacksPanel />}
 
         {activeTab === 'staff' && <StaffManagementPanel />}
 
@@ -460,6 +759,8 @@ export function AdminDashboardPage() {
             }}
           />
         )}
+
+        {activeTab === 'audit' && <AuditLogPanel />}
       </div>
 
       <EventFormModal

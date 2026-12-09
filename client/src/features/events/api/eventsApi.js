@@ -27,4 +27,40 @@ export const eventsApi = {
     const { data } = await apiClient.get(`/events/shows/${showId}/seats`);
     return data.show;
   },
+
+  async getEventReviews(eventId) {
+    const { data } = await apiClient.get(`/events/${eventId}/reviews`);
+    return data;
+  },
+
+  async submitEventReview({ eventId, rating, comment }) {
+    const { data } = await apiClient.post(`/events/${eventId}/reviews`, {
+      rating,
+      comment,
+    });
+    return data.review;
+  },
+
+  async joinWaitlist({ showId, seatsWanted = 2 }) {
+    const { data } = await apiClient.post(`/events/shows/${showId}/waitlist`, {
+      seatsWanted,
+    });
+    return data;
+  },
+
+  async getInterestedStatus(eventId) {
+    const { data } = await apiClient.get(`/events/${eventId}/interested`);
+    return {
+      interested: Boolean(data.interested),
+      interestedCount: Number(data.interestedCount) || 0,
+    };
+  },
+
+  async toggleInterested(eventId) {
+    const { data } = await apiClient.post(`/events/${eventId}/interested`);
+    return {
+      interested: Boolean(data.interested),
+      interestedCount: Number(data.interestedCount) || 0,
+    };
+  },
 };

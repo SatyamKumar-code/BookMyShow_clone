@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
+import Razorpay from 'razorpay';
+import { env } from '../../config/env.js';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
+import { sendCancellationRefundEmail } from '../../services/email.service.js';
+import { emitSeatBlocked, emitSeatUnlocked } from '../bookings/bookings.socket.js';
+import { createInAppNotification } from '../notifications/notification.model.js';
 import { Booking } from '../bookings/booking.model.js';
+import { PromoCode } from '../bookings/promoCode.model.js';
+import { SnackItem } from '../bookings/snackItem.model.js';
+import { WalletTransaction } from '../bookings/walletTransaction.model.js';
 import {
   resolveEffectiveEntryStatus,
   syncMissedBookingsForExpiredHalftime,
@@ -10,6 +18,7 @@ import { User } from '../auth/auth.model.js';
 import { Event } from '../events/event.model.js';
 import { generateSeatsFromLayout, Show } from '../events/show.model.js';
 import { Venue } from '../events/venue.model.js';
+import { AuditLog } from './auditLog.model.js';
 
 function createUniqueSlug(title) {
   const base = String(title || 'event')
@@ -65,6 +74,7 @@ export async function createEvent(payload) {
     votesCount,
     posterUrl,
     bannerUrl,
+    trailerUrl,
     cities,
     isFeatured,
   } = payload;
@@ -87,6 +97,7 @@ export async function createEvent(payload) {
     votesCount: votesCount !== undefined ? Number(votesCount) : 1000,
     posterUrl,
     bannerUrl: bannerUrl || posterUrl,
+    trailerUrl: trailerUrl?.trim() || '',
     cities: Array.isArray(cities) ? cities : [],
     isFeatured: Boolean(isFeatured),
     isActive: true,
@@ -110,6 +121,7 @@ export async function updateEvent(eventId, payload) {
     'votesCount',
     'posterUrl',
     'bannerUrl',
+    'trailerUrl',
     'cities',
     'isFeatured',
     'isActive',
@@ -208,6 +220,9 @@ export async function listAdminShows() {
       bookedSeats: bookedSeatIds.length,
       bookedSeatIds,
       lockedSeats,
+      blockedSeats: show.seats.filter((s) => s.status === 'blocked').length,
+      isCancelled: Boolean(show.isCancelled),
+      cancelReason: show.cancelReason || '',
     };
   });
 }
@@ -299,6 +314,8 @@ export async function getAdminShowSeatInspector(showId) {
       city: show.city,
       format: show.format,
       language: show.language,
+      isCancelled: Boolean(show.isCancelled),
+      cancelReason: show.cancelReason || '',
       event: show.eventId,
       venue: show.venueId,
       seats: show.seats,
@@ -308,11 +325,254 @@ export async function getAdminShowSeatInspector(showId) {
   };
 }
 
+/**
+ * Admin emergency show cancellation: marks the show cancelled, issues a 100% full refund
+ * (0 cancellation fee) to all paid bookings, releases seats, sends emails, and clears cache.
+ */
+export async function cancelShowByAdmin({ showId, reason = 'Show cancelled by venue management', io }) {
+  const show = await Show.findById(showId);
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+  if (show.isCancelled) {
+    throw new AppError('This showtime is already cancelled', 400);
+  }
+
+  const now = new Date();
+  const cleanReason = String(reason || 'Show cancelled by venue management').trim().slice(0, 200);
+
+  show.isCancelled = true;
+  show.cancelReason = cleanReason;
+  show.cancelledAt = now;
+
+  const paidBookings = await Booking.find({ showId, paymentStatus: 'paid' })
+    .populate('userId', 'name email')
+    .populate('eventId', 'title')
+    .populate('venueId', 'name city screenName');
+
+  const razorpay =
+    env.razorpayKeyId && env.razorpayKeySecret
+      ? new Razorpay({ key_id: env.razorpayKeyId, key_secret: env.razorpayKeySecret })
+      : null;
+
+  let refundedBookingsCount = 0;
+  let totalRefundedAmount = 0;
+  const releasedSeatIds = [];
+
+  for (const booking of paidBookings) {
+    let razorpayRefundId = `rfnd_sim_${crypto.randomBytes(6).toString('hex')}`;
+    const walletPortion = Number(booking.walletAmountUsed) || 0;
+    const onlinePortion = Math.max(0, (Number(booking.totalAmount) || 0) - walletPortion);
+
+    const isLivePayment =
+      Boolean(razorpay) &&
+      booking.razorpayPaymentId &&
+      !booking.razorpayPaymentId.startsWith('pay_sim_') &&
+      !booking.razorpayPaymentId.startsWith('pay_wallet_');
+
+    if (isLivePayment && onlinePortion > 0) {
+      const refundRes = await razorpay.payments.refund(booking.razorpayPaymentId, {
+        amount: onlinePortion * 100,
+        notes: {
+          bookingCode: booking.bookingCode,
+          reason: cleanReason,
+          venueCancelled: 'true',
+        },
+      });
+      razorpayRefundId = refundRes.id;
+    }
+
+    if (walletPortion > 0 && booking.userId?._id) {
+      const creditedUser = await User.findByIdAndUpdate(
+        booking.userId._id,
+        { $inc: { walletBalance: walletPortion } },
+        { new: true }
+      );
+      await WalletTransaction.create({
+        userId: booking.userId._id,
+        type: 'credit',
+        source: 'refund_credit',
+        amount: walletPortion,
+        balanceAfter: creditedUser?.walletBalance ?? walletPortion,
+        bookingCode: booking.bookingCode,
+        description: `Venue show cancelled — wallet portion refunded (${booking.bookingCode})`,
+      });
+    }
+
+    booking.paymentStatus = 'refunded';
+    booking.cancellationFee = 0;
+    booking.refundAmount = booking.totalAmount;
+    booking.refundStatus = 'processed';
+    booking.refundDestination = onlinePortion === 0 ? 'wallet' : 'original';
+    booking.razorpayRefundId = razorpayRefundId;
+    booking.cancelledAt = now;
+    booking.cancellationReason = cleanReason;
+    await booking.save();
+
+    refundedBookingsCount += 1;
+    totalRefundedAmount += Number(booking.totalAmount) || 0;
+
+    for (const s of booking.seats || []) {
+      releasedSeatIds.push(s.seatId);
+    }
+
+    const refundSummary = {
+      originalAmount: booking.totalAmount,
+      cancellationFee: 0,
+      refundAmount: booking.totalAmount,
+      razorpayRefundId,
+      refundedTo: booking.paymentMethodLabel || 'Original Payment Method',
+    };
+
+    sendCancellationRefundEmail({
+      toEmail: booking.userId?.email,
+      userName: booking.userId?.name,
+      booking: booking.toObject(),
+      refundSummary,
+      isVenueCancelled: true,
+    }).catch(() => {});
+
+    if (booking.userId?._id) {
+      createInAppNotification({
+        userId: booking.userId._id,
+        type: 'refund',
+        title: 'Show Cancelled — 100% Refund Issued',
+        message: `${booking.eventId?.title || 'Show'} cancelled by venue. Full ₹${booking.totalAmount} refunded.`,
+        link: `/tickets/${booking.bookingCode}`,
+      });
+    }
+  }
+
+  for (const seat of show.seats) {
+    if (seat.status === 'booked' || seat.status === 'locked') {
+      seat.status = 'available';
+      seat.lockedBy = null;
+      seat.lockExpiresAt = null;
+    }
+  }
+  await show.save();
+
+  if (releasedSeatIds.length > 0) {
+    emitSeatUnlocked(io, showId.toString(), { seatIds: releasedSeatIds });
+  }
+  await invalidateEventsCache();
+
+  return {
+    showId: show._id.toString(),
+    isCancelled: true,
+    cancelReason: cleanReason,
+    refundedBookingsCount,
+    totalRefundedAmount,
+  };
+}
+
+/**
+ * Admin toggle VIP / Maintenance seat block ('available' <-> 'blocked') and broadcast via Socket.io.
+ */
+export async function toggleShowSeatBlock({ showId, seatIds, block = true, io }) {
+  if (!Array.isArray(seatIds) || seatIds.length === 0) {
+    throw new AppError('Select at least one seat to update', 400);
+  }
+
+  const show = await Show.findById(showId).select('isCancelled');
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+  if (show.isCancelled) {
+    throw new AppError('Cannot modify seats on a cancelled showtime', 400);
+  }
+
+  const normalizedIds = [...new Set(seatIds.map((id) => String(id).trim()).filter(Boolean))];
+  const targetFrom = block ? 'available' : 'blocked';
+  const targetTo = block ? 'blocked' : 'available';
+
+  const result = await Show.updateOne(
+    { _id: showId },
+    {
+      $set: {
+        'seats.$[target].status': targetTo,
+        'seats.$[target].lockedBy': null,
+        'seats.$[target].lockExpiresAt': null,
+      },
+    },
+    {
+      arrayFilters: [
+        {
+          'target.seatId': { $in: normalizedIds },
+          'target.status': targetFrom,
+        },
+      ],
+    }
+  );
+
+  if (result.modifiedCount === 0) {
+    throw new AppError(
+      block
+        ? 'Selected seats must currently be available to block'
+        : 'Selected seats must currently be blocked to release',
+      409
+    );
+  }
+
+  if (block) {
+    emitSeatBlocked(io, showId.toString(), { seatIds: normalizedIds });
+  } else {
+    emitSeatUnlocked(io, showId.toString(), { seatIds: normalizedIds });
+  }
+
+  return {
+    showId: showId.toString(),
+    seatIds: normalizedIds,
+    status: targetTo,
+  };
+}
+
+const SCREEN_TURNOVER_BUFFER_MINUTES = 20;
+
+/**
+ * Pure screen-time overlap check accounting for event runtime + 20-minute cleaning/turnover buffer.
+ */
+export function findOverlappingShow({
+  candidateStart,
+  candidateDurationMinutes = 120,
+  existingShows = [],
+  bufferMinutes = SCREEN_TURNOVER_BUFFER_MINUTES,
+}) {
+  const candStartMs = new Date(candidateStart).getTime();
+  const candEndMs =
+    candStartMs + ((Number(candidateDurationMinutes) || 120) + bufferMinutes) * 60 * 1000;
+
+  for (const show of existingShows) {
+    if (show.isCancelled) continue;
+    const existStartMs = new Date(show.startTime).getTime();
+    const existDuration = Number(show.durationMinutes ?? show.eventId?.durationMinutes) || 120;
+    const existEndMs = existStartMs + (existDuration + bufferMinutes) * 60 * 1000;
+
+    if (candStartMs < existEndMs && existStartMs < candEndMs) {
+      return show;
+    }
+  }
+  return null;
+}
+
 export async function scheduleShow(payload) {
-  const { eventId, venueId, startTime, format, language, customLayoutConfig } = payload;
+  const {
+    eventId,
+    venueId,
+    startTime,
+    format,
+    language,
+    customLayoutConfig,
+    dynamicPricingEnabled = false,
+  } = payload;
 
   if (!eventId || !venueId || !startTime) {
     throw new AppError('eventId, venueId, and startTime are required', 400);
+  }
+
+  const candidateDate = new Date(startTime);
+  if (Number.isNaN(candidateDate.getTime())) {
+    throw new AppError('Invalid startTime provided', 400);
   }
 
   const [event, venue] = await Promise.all([
@@ -327,6 +587,37 @@ export async function scheduleShow(payload) {
     throw new AppError('Referenced venue not found', 404);
   }
 
+  const windowStart = new Date(candidateDate.getTime() - 12 * 60 * 60 * 1000);
+  const windowEnd = new Date(candidateDate.getTime() + 12 * 60 * 60 * 1000);
+
+  const nearbyShows = await Show.find({
+    venueId: venue._id,
+    isCancelled: { $ne: true },
+    startTime: { $gte: windowStart, $lte: windowEnd },
+  })
+    .populate('eventId', 'title durationMinutes')
+    .select('startTime eventId isCancelled')
+    .lean();
+
+  const conflict = findOverlappingShow({
+    candidateStart: candidateDate,
+    candidateDurationMinutes: event.durationMinutes,
+    existingShows: nearbyShows,
+  });
+
+  if (conflict) {
+    const conflictTime = new Date(conflict.startTime).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    throw new AppError(
+      `Screen Conflict: Overlaps with "${conflict.eventId?.title || 'another show'}" at ${conflictTime} on ${venue.screenName} (includes 20-min turnover buffer).`,
+      409
+    );
+  }
+
   const layout = customLayoutConfig || venue.layoutConfig;
   const seats = generateSeatsFromLayout(layout);
 
@@ -334,9 +625,10 @@ export async function scheduleShow(payload) {
     eventId: event._id,
     venueId: venue._id,
     city: venue.city,
-    startTime: new Date(startTime),
+    startTime: candidateDate,
     format: format || event.formats?.[0] || '2D',
     language: language || event.languages?.[0] || 'English',
+    pricingConfig: { enabled: Boolean(dynamicPricingEnabled) },
     seats,
   });
 
@@ -355,6 +647,149 @@ export async function scheduleShow(payload) {
     format: show.format,
     language: show.language,
     totalSeats: seats.length,
+  };
+}
+
+/**
+ * Bulk-schedule recurring showtimes across a date range with automatic screen conflict detection.
+ */
+export async function bulkScheduleShows({
+  eventId,
+  venueId,
+  startDate,
+  endDate,
+  timeSlots = [],
+  format,
+  language,
+  dynamicPricingEnabled = false,
+}) {
+  if (!eventId || !venueId || !startDate || !endDate || !Array.isArray(timeSlots) || timeSlots.length === 0) {
+    throw new AppError('eventId, venueId, startDate, endDate, and at least one time slot are required', 400);
+  }
+
+  const [event, venue] = await Promise.all([
+    Event.findById(eventId),
+    Venue.findById(venueId),
+  ]);
+
+  if (!event) throw new AppError('Referenced event not found', 404);
+  if (!venue) throw new AppError('Referenced venue not found', 404);
+
+  const cleanSlots = [...new Set(timeSlots.map((s) => String(s).trim()).filter((s) => /^\d{2}:\d{2}$/.test(s)))];
+  if (cleanSlots.length === 0) {
+    throw new AppError('Provide valid time slots in HH:MM format', 400);
+  }
+
+  const startParts = String(startDate).split('-').map(Number);
+  const endParts = String(endDate).split('-').map(Number);
+  if (startParts.length !== 3 || endParts.length !== 3) {
+    throw new AppError('Invalid startDate or endDate (expected YYYY-MM-DD)', 400);
+  }
+
+  const rangeStart = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
+  const rangeEnd = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999);
+  if (rangeEnd < rangeStart) {
+    throw new AppError('End date must be on or after start date', 400);
+  }
+
+  const daySpan = Math.round((rangeEnd - rangeStart) / (24 * 60 * 60 * 1000)) + 1;
+  if (daySpan > 14) {
+    throw new AppError('Bulk scheduler supports up to 14 days at once', 400);
+  }
+
+  const candidateTimestamps = [];
+  for (let i = 0; i < daySpan; i += 1) {
+    const dayBase = new Date(rangeStart);
+    dayBase.setDate(rangeStart.getDate() + i);
+    for (const slot of cleanSlots) {
+      const [hh, mm] = slot.split(':').map(Number);
+      const dt = new Date(
+        dayBase.getFullYear(),
+        dayBase.getMonth(),
+        dayBase.getDate(),
+        hh,
+        mm,
+        0,
+        0
+      );
+      candidateTimestamps.push(dt);
+    }
+  }
+  candidateTimestamps.sort((a, b) => a.getTime() - b.getTime());
+
+  const queryStart = new Date(rangeStart.getTime() - 12 * 60 * 60 * 1000);
+  const queryEnd = new Date(rangeEnd.getTime() + 12 * 60 * 60 * 1000);
+
+  const existingShows = await Show.find({
+    venueId: venue._id,
+    isCancelled: { $ne: true },
+    startTime: { $gte: queryStart, $lte: queryEnd },
+  })
+    .populate('eventId', 'title durationMinutes')
+    .select('startTime eventId isCancelled')
+    .lean();
+
+  const poolShows = [...existingShows];
+  const createdShows = [];
+  const skippedConflicts = [];
+
+  for (const dt of candidateTimestamps) {
+    const conflict = findOverlappingShow({
+      candidateStart: dt,
+      candidateDurationMinutes: event.durationMinutes,
+      existingShows: poolShows,
+    });
+
+    if (conflict) {
+      skippedConflicts.push({
+        startTime: dt,
+        conflictWith: conflict.eventId?.title || event.title,
+        conflictStartTime: conflict.startTime,
+      });
+      continue;
+    }
+
+    const seats = generateSeatsFromLayout(venue.layoutConfig);
+    const created = await Show.create({
+      eventId: event._id,
+      venueId: venue._id,
+      city: venue.city,
+      startTime: dt,
+      format: format || event.formats?.[0] || '2D',
+      language: language || event.languages?.[0] || 'English',
+      pricingConfig: { enabled: Boolean(dynamicPricingEnabled) },
+      seats,
+    });
+
+    poolShows.push({
+      startTime: dt,
+      durationMinutes: event.durationMinutes,
+      eventId: { title: event.title, durationMinutes: event.durationMinutes },
+      isCancelled: false,
+    });
+
+    createdShows.push({
+      _id: created._id,
+      startTime: created.startTime,
+      format: created.format,
+      language: created.language,
+      totalSeats: seats.length,
+    });
+  }
+
+  if (createdShows.length > 0) {
+    if (!event.cities.includes(venue.city)) {
+      event.cities.push(venue.city);
+      await event.save();
+    }
+    await invalidateEventsCache();
+  }
+
+  return {
+    createdCount: createdShows.length,
+    skippedCount: skippedConflicts.length,
+    createdShows,
+    skippedConflicts,
   };
 }
 
@@ -443,6 +878,118 @@ export function computeMonthlyBookingAnalytics(monthBookings, now = new Date()) 
   };
 }
 
+/**
+ * Compute daily revenue trend, top box-office events, F&B attach rate, and promo ROI.
+ */
+export function computeBoxOfficeCharts(monthBookings = []) {
+  const dayMap = new Map();
+  const eventMap = new Map();
+  let paidBookingsCount = 0;
+  let bookingsWithSnacksCount = 0;
+  let snacksRevenue = 0;
+  let promoUsedCount = 0;
+  let totalDiscountGiven = 0;
+  const promoMap = new Map();
+
+  for (const b of monthBookings) {
+    if (b.paymentStatus !== 'paid' && b.paymentStatus !== 'refunded') continue;
+
+    const netRevenue =
+      b.paymentStatus === 'paid'
+        ? Number(b.totalAmount) || 0
+        : Math.max(0, (Number(b.totalAmount) || 0) - (Number(b.refundAmount) || 0));
+
+    const created = b.createdAt ? new Date(b.createdAt) : new Date();
+    const dayKey = String(created.getDate()).padStart(2, '0');
+    if (!dayMap.has(dayKey)) {
+      dayMap.set(dayKey, { day: dayKey, revenue: 0, tickets: 0, bookings: 0 });
+    }
+    const dayRow = dayMap.get(dayKey);
+    dayRow.revenue += netRevenue;
+    dayRow.bookings += 1;
+
+    if (b.paymentStatus === 'paid') {
+      const seatCount = b.seats?.length || 0;
+      dayRow.tickets += seatCount;
+      paidBookingsCount += 1;
+
+      const evId = b.eventId?._id?.toString() || b.eventId?.toString() || 'unknown';
+      const evTitle = b.eventId?.title || 'Event';
+      if (!eventMap.has(evId)) {
+        eventMap.set(evId, {
+          eventId: evId,
+          title: evTitle,
+          category: b.eventId?.category || 'Movie',
+          revenue: 0,
+          tickets: 0,
+          bookings: 0,
+        });
+      }
+      const evRow = eventMap.get(evId);
+      evRow.revenue += Number(b.totalAmount) || 0;
+      evRow.tickets += seatCount;
+      evRow.bookings += 1;
+
+      const snacksSum = Number(b.snacksTotal) || 0;
+      if (snacksSum > 0) {
+        bookingsWithSnacksCount += 1;
+        snacksRevenue += snacksSum;
+      }
+
+      if (b.promoCode) {
+        const disc = Number(b.discountAmount) || 0;
+        promoUsedCount += 1;
+        totalDiscountGiven += disc;
+        if (!promoMap.has(b.promoCode)) {
+          promoMap.set(b.promoCode, { code: b.promoCode, count: 0, totalDiscount: 0 });
+        }
+        const pRow = promoMap.get(b.promoCode);
+        pRow.count += 1;
+        pRow.totalDiscount += disc;
+      }
+    }
+  }
+
+  const dailyRevenueSeries = Array.from(dayMap.values()).sort((a, b) =>
+    a.day.localeCompare(b.day)
+  );
+  const topEvents = Array.from(eventMap.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 6);
+  const attachRatePercent =
+    paidBookingsCount > 0
+      ? Number(((bookingsWithSnacksCount / paidBookingsCount) * 100).toFixed(1))
+      : 0;
+  const topPromos = Array.from(promoMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+
+  return {
+    dailyRevenueSeries,
+    topEvents,
+    fbAttachStats: {
+      paidBookingsCount,
+      bookingsWithSnacksCount,
+      attachRatePercent,
+      snacksRevenue,
+    },
+    promoRedemptionStats: {
+      promoUsedCount,
+      totalDiscountGiven,
+      topPromos,
+    },
+  };
+}
+
+export async function listAuditLogs({ limit = 50, action = 'all' } = {}) {
+  const filter = {};
+  if (action && action !== 'all') {
+    filter.action = action;
+  }
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  return AuditLog.find(filter).sort({ createdAt: -1 }).limit(safeLimit).lean();
+}
+
 export async function getBookingsAndAnalytics({ month } = {}) {
   const now = new Date();
   const { start, end, label } = resolveMonthRange(month);
@@ -494,6 +1041,7 @@ export async function getBookingsAndAnalytics({ month } = {}) {
       : 0;
 
   const { monthly, enrichedBookings } = computeMonthlyBookingAnalytics(monthBookings, now);
+  const charts = computeBoxOfficeCharts(monthBookings);
 
   return {
     month: label,
@@ -506,7 +1054,149 @@ export async function getBookingsAndAnalytics({ month } = {}) {
       occupancyRate,
       monthly,
     },
+    charts,
     bookings: enrichedBookings,
+  };
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\n\r]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  }
+  return neutralized;
+}
+
+/**
+ * Generate an itemized monthly revenue & GST CSV export for Admin accounting.
+ */
+export async function generateMonthlyBookingsCsv({ month } = {}) {
+  const now = new Date();
+  const { start, end, label } = resolveMonthRange(month);
+
+  await syncMissedBookingsForExpiredHalftime(now);
+
+  const monthBookings = await Booking.find({
+    createdAt: { $gte: start, $lt: end },
+    paymentStatus: { $in: ['paid', 'refunded', 'pending'] },
+  })
+    .populate('userId', 'name email')
+    .populate('eventId', 'title category')
+    .populate('venueId', 'name city screenName')
+    .populate('showId', 'startTime format language')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const { enrichedBookings } = computeMonthlyBookingAnalytics(monthBookings, now);
+
+  const headers = [
+    'Booking Code',
+    'Booking Date (IST)',
+    'Customer Name',
+    'Customer Email',
+    'Event',
+    'Category',
+    'City',
+    'Venue',
+    'Screen',
+    'Showtime (IST)',
+    'Seats',
+    'Seat Count',
+    'Ticket Subtotal (INR)',
+    'Promo Code',
+    'Discount (INR)',
+    'F&B Snacks (INR)',
+    'Convenience Fee Incl. GST (INR)',
+    'Convenience Base (INR)',
+    'CGST 9% on Conv. (INR)',
+    'SGST 9% on Conv. (INR)',
+    'Total Paid (INR)',
+    'Payment Method',
+    'Payment Status',
+    'Lifecycle Status',
+    'Entry Status',
+    'Refund Amount (INR)',
+    'Cancellation Fee Retained (INR)',
+    'Net Retained Revenue (INR)',
+    'Razorpay Payment ID',
+    'Razorpay Refund ID',
+  ];
+
+  const rows = enrichedBookings.map((b) => {
+    const subtotal = Number(b.subtotal) || 0;
+    const discountAmount = Number(b.discountAmount) || 0;
+    const snacksTotal = Number(b.snacksTotal) || 0;
+    const convenienceFee = Number(b.convenienceFee) || 0;
+    const totalAmount = Number(b.totalAmount) || 0;
+    const refundAmount = Number(b.refundAmount) || 0;
+    const cancellationFee = Number(b.cancellationFee) || 0;
+
+    const convBase = Number((convenienceFee / 1.18).toFixed(2));
+    const totalGst = Number((convenienceFee - convBase).toFixed(2));
+    const cgst = Number((totalGst / 2).toFixed(2));
+    const sgst = Number((totalGst - cgst).toFixed(2));
+
+    let netRetained = 0;
+    if (b.paymentStatus === 'paid') {
+      netRetained = totalAmount;
+    } else if (b.paymentStatus === 'refunded') {
+      netRetained = Math.max(0, totalAmount - refundAmount);
+    }
+
+    const istFormat = (dt) =>
+      dt
+        ? new Date(dt).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          })
+        : '';
+
+    const seatList = (b.seats || []).map((s) => s.seatId).join(' | ');
+
+    return [
+      b.bookingCode,
+      istFormat(b.createdAt),
+      b.userId?.name || 'Guest',
+      b.userId?.email || '',
+      b.eventId?.title || '',
+      b.eventId?.category || '',
+      b.venueId?.city || '',
+      b.venueId?.name || '',
+      b.venueId?.screenName || '',
+      istFormat(b.showId?.startTime),
+      seatList,
+      (b.seats || []).length,
+      subtotal,
+      b.promoCode || '',
+      discountAmount,
+      snacksTotal,
+      convenienceFee,
+      convBase,
+      cgst,
+      sgst,
+      totalAmount,
+      b.paymentMethodLabel || b.paymentMethod || 'UPI',
+      b.paymentStatus,
+      b.adminLifecycleStatus,
+      b.entryStatus,
+      refundAmount,
+      cancellationFee,
+      netRetained,
+      b.razorpayPaymentId || '',
+      b.razorpayRefundId || '',
+    ].map(escapeCsvCell);
+  });
+
+  const csvLines = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))];
+  return {
+    filename: `bookmyshow-revenue-${label}.csv`,
+    csv: csvLines.join('\r\n'),
   };
 }
 
@@ -658,7 +1348,7 @@ export async function getStaffDailyScanReport({ date, venueId } = {}) {
     : { role: { $in: ['staff', 'admin'] } };
 
   const scanBookingFilter = {
-    entryStatus: 'checked_in',
+    entryStatus: { $in: ['checked_in', 'partially_checked_in'] },
     scannedAt: { $gte: start, $lt: end },
     ...(hasVenueFilter ? { venueId } : {}),
   };
@@ -725,7 +1415,8 @@ export async function getStaffDailyScanReport({ date, venueId } = {}) {
 
   let totalCheckedInTickets = 0;
   for (const b of dayScannedBookings) {
-    const seatsCount = b.seats?.length || 0;
+    const seatsCount =
+      b.checkedInSeats?.length > 0 ? b.checkedInSeats.length : b.seats?.length || 0;
     totalCheckedInTickets += seatsCount;
 
     const scannerId = b.scannedBy?._id?.toString();
@@ -762,4 +1453,110 @@ export async function getStaffDailyScanReport({ date, venueId } = {}) {
       scannedByRole: b.scannedBy?.role || 'staff',
     })),
   };
+}
+
+export async function listPromoCodes() {
+  return PromoCode.find({}).sort({ createdAt: -1 }).lean();
+}
+
+export async function createPromoCode(payload) {
+  const {
+    code,
+    description,
+    discountType,
+    discountValue,
+    maxDiscount,
+    minOrderAmount,
+    maxUses,
+    expiresAt,
+  } = payload;
+
+  if (!code || !discountValue) {
+    throw new AppError('Promo code and discount value are required', 400);
+  }
+
+  const normalizedCode = String(code).trim().toUpperCase();
+  const existing = await PromoCode.findOne({ code: normalizedCode });
+  if (existing) {
+    throw new AppError(`Promo code "${normalizedCode}" already exists`, 409);
+  }
+
+  const promo = await PromoCode.create({
+    code: normalizedCode,
+    description: description?.trim() || '',
+    discountType: discountType === 'flat' ? 'flat' : 'percent',
+    discountValue: Number(discountValue),
+    maxDiscount: maxDiscount !== undefined ? Number(maxDiscount) : 200,
+    minOrderAmount: minOrderAmount !== undefined ? Number(minOrderAmount) : 0,
+    maxUses: maxUses ? Number(maxUses) : null,
+    expiresAt: expiresAt ? new Date(expiresAt) : null,
+    isActive: true,
+  });
+
+  return promo.toObject();
+}
+
+export async function updatePromoCode(promoId, payload) {
+  const allowed = [
+    'description',
+    'discountType',
+    'discountValue',
+    'maxDiscount',
+    'minOrderAmount',
+    'maxUses',
+    'expiresAt',
+    'isActive',
+  ];
+  const updates = {};
+  for (const key of allowed) {
+    if (payload[key] !== undefined) updates[key] = payload[key];
+  }
+
+  const promo = await PromoCode.findByIdAndUpdate(promoId, updates, {
+    new: true,
+    runValidators: true,
+  }).lean();
+  if (!promo) {
+    throw new AppError('Promo code not found', 404);
+  }
+  return promo;
+}
+
+export async function listAllSnacks() {
+  return SnackItem.find({}).sort({ category: 1, name: 1 }).lean();
+}
+
+export async function createSnackItem(payload) {
+  const { name, category, description, price, imageUrl } = payload;
+  if (!name || !price) {
+    throw new AppError('Snack name and price are required', 400);
+  }
+
+  const snack = await SnackItem.create({
+    name: name.trim(),
+    category: category || 'Combo',
+    description: description?.trim() || '',
+    price: Number(price),
+    imageUrl: imageUrl?.trim() || '',
+    isAvailable: true,
+  });
+
+  return snack.toObject();
+}
+
+export async function updateSnackItem(snackId, payload) {
+  const allowed = ['name', 'category', 'description', 'price', 'imageUrl', 'isAvailable'];
+  const updates = {};
+  for (const key of allowed) {
+    if (payload[key] !== undefined) updates[key] = payload[key];
+  }
+
+  const snack = await SnackItem.findByIdAndUpdate(snackId, updates, {
+    new: true,
+    runValidators: true,
+  }).lean();
+  if (!snack) {
+    throw new AppError('Snack item not found', 404);
+  }
+  return snack;
 }

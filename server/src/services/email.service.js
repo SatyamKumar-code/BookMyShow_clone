@@ -1,0 +1,177 @@
+import nodemailer from 'nodemailer';
+import { env } from '../config/env.js';
+
+let cachedTransporter = null;
+
+function getTransporter() {
+  if (!env.smtpHost || !env.smtpUser || !env.smtpPass) {
+    return null;
+  }
+  if (!cachedTransporter) {
+    cachedTransporter = nodemailer.createTransport({
+      host: env.smtpHost,
+      port: env.smtpPort,
+      secure: env.smtpPort === 465,
+      auth: {
+        user: env.smtpUser,
+        pass: env.smtpPass,
+      },
+    });
+  }
+  return cachedTransporter;
+}
+
+async function sendMailSafe(mailOptions, previewLabel) {
+  const transporter = getTransporter();
+  if (!transporter) {
+    console.log(`[Email:DryRun] ${previewLabel} -> ${mailOptions.to}`);
+    return { sent: false, skipped: true };
+  }
+
+  try {
+    const info = await transporter.sendMail({
+      from: env.smtpFrom || env.smtpUser,
+      ...mailOptions,
+    });
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.warn(`[Email] Failed (${previewLabel}):`, err.message);
+    return { sent: false, error: err.message };
+  }
+}
+
+export async function sendBookingConfirmationEmail({ toEmail, userName, booking }) {
+  if (!toEmail) return { sent: false };
+
+  const seatsText = (booking.seats || []).map((s) => s.seatId).join(', ');
+  const snacksHtml =
+    booking.snacks?.length > 0
+      ? `<p><strong>Snacks &amp; Beverages:</strong> ${booking.snacks
+          .map((s) => `${s.name} x${s.quantity}`)
+          .join(', ')}</p>`
+      : '';
+
+  const attachments = [];
+  if (booking.qrCodeDataUrl?.startsWith('data:image/png;base64,')) {
+    const base64Data = booking.qrCodeDataUrl.replace(/^data:image\/png;base64,/, '');
+    attachments.push({
+      filename: `${booking.bookingCode}-qr.png`,
+      content: Buffer.from(base64Data, 'base64'),
+      cid: 'ticketqr',
+    });
+  }
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `M-Ticket Confirmed: ${booking.eventId?.title || 'Event'} (${booking.bookingCode})`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden;">
+          <div style="background: #1F2533; color: #fff; padding: 16px 20px;">
+            <h2 style="margin: 0; font-size: 18px;">book<span style="color: #F84464;">my</span>show · M-Ticket</h2>
+          </div>
+          <div style="padding: 20px; color: #333;">
+            <p>Hi <strong>${userName || 'Guest'}</strong>, your booking is confirmed!</p>
+            <p><strong>Booking Code:</strong> ${booking.bookingCode}</p>
+            <p><strong>Event:</strong> ${booking.eventId?.title || 'Event'}</p>
+            <p><strong>Venue:</strong> ${booking.venueId?.name || ''} (${booking.venueId?.screenName || ''})</p>
+            <p><strong>Seats:</strong> ${seatsText}</p>
+            ${snacksHtml}
+            <p><strong>Total Paid:</strong> ₹${booking.totalAmount}</p>
+            ${
+              attachments.length
+                ? `<div style="text-align:center; margin-top:16px;"><img src="cid:ticketqr" alt="QR Ticket" width="180" /></div>`
+                : ''
+            }
+          </div>
+        </div>
+      `,
+      attachments,
+    },
+    `Booking Confirmation ${booking.bookingCode}`
+  );
+}
+
+export async function sendCancellationRefundEmail({
+  toEmail,
+  userName,
+  booking,
+  refundSummary,
+  isVenueCancelled = false,
+}) {
+  if (!toEmail) return { sent: false };
+
+  const subjectPrefix = isVenueCancelled ? 'Show Cancelled — 100% Refund Issued' : 'Ticket Cancelled & Refunded';
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `${subjectPrefix}: ${booking.bookingCode}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">${subjectPrefix}</h3>
+          <p>Hi <strong>${userName || 'Guest'}</strong>,</p>
+          <p>Booking <strong>${booking.bookingCode}</strong> for <strong>${
+        booking.eventId?.title || 'Event'
+      }</strong> has been cancelled.</p>
+          <p><strong>Refund Amount:</strong> ₹${refundSummary.refundAmount}</p>
+          <p><strong>Cancellation Fee:</strong> ₹${refundSummary.cancellationFee || 0}</p>
+          <p><strong>Refunded To:</strong> ${refundSummary.refundedTo || booking.paymentMethodLabel || 'Original Payment Method'}</p>
+          <p><strong>Refund Reference:</strong> ${refundSummary.razorpayRefundId}</p>
+        </div>
+      `,
+    },
+    `Refund Receipt ${booking.bookingCode}`
+  );
+}
+
+export async function sendWaitlistNotificationEmail({
+  toEmail,
+  userName,
+  eventTitle,
+  venueName,
+  showStartTime,
+}) {
+  if (!toEmail) return { sent: false };
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `Seats Available Now: ${eventTitle}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #1EA83C;">Seats Opened Up!</h3>
+          <p>Hi <strong>${userName || 'Movie Lover'}</strong>,</p>
+          <p>Seats just became available for <strong>${eventTitle}</strong> at <strong>${venueName}</strong> (${new Date(
+        showStartTime
+      ).toLocaleString('en-IN')}).</p>
+          <p>Visit BookMyShow now to lock your seats before they sell out again!</p>
+        </div>
+      `,
+    },
+    `Waitlist Alert ${eventTitle}`
+  );
+}
+
+export async function sendPasswordResetOtpEmail({ toEmail, userName, otpCode }) {
+  if (!toEmail) return { sent: false };
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `BookMyShow Password Reset OTP: ${otpCode}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">Password Reset Request</h3>
+          <p>Hi <strong>${userName || 'Guest'}</strong>,</p>
+          <p>Use the following 6-digit verification OTP to reset your BookMyShow password. This code expires in <strong>10 minutes</strong>.</p>
+          <div style="margin: 18px 0; padding: 14px; background: #F5F5F5; border-radius: 8px; text-align: center; font-size: 24px; font-weight: bold; letter-spacing: 6px; color: #1F2533;">
+            ${otpCode}
+          </div>
+          <p style="font-size: 12px; color: #666;">If you did not request a password reset, you can safely ignore this email.</p>
+        </div>
+      `,
+    },
+    `Password Reset OTP`
+  );
+}

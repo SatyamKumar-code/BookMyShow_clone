@@ -31,4 +31,18 @@ export const authApi = {
     const { data } = await apiClient.patch('/auth/city', { city });
     return data.user;
   },
+
+  async forgotPassword(email) {
+    const { data } = await apiClient.post('/auth/forgot-password', { email });
+    return data;
+  },
+
+  async resetPassword({ email, otp, newPassword }) {
+    const { data } = await apiClient.post('/auth/reset-password', {
+      email,
+      otp,
+      newPassword,
+    });
+    return data;
+  },
 };

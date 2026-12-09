@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 
 const FILTER_OPTIONS = [
@@ -8,7 +9,7 @@ const FILTER_OPTIONS = [
   { id: 'cancelled', label: 'Cancelled & Refunded' },
 ];
 
-export function BookingsTable({ bookings, selectedMonth }) {
+export function BookingsTable({ bookings, selectedMonth, onExportCsv, isExportingCsv = false }) {
   const [filter, setFilter] = useState('all');
 
   const filteredBookings = useMemo(() => {
@@ -48,9 +49,22 @@ export function BookingsTable({ bookings, selectedMonth }) {
             );
           })}
         </div>
-        <span className="text-xs text-bms-muted">
-          Showing {filteredBookings.length} of {bookings.length} record(s)
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-bms-muted">
+            Showing {filteredBookings.length} of {bookings.length} record(s)
+          </span>
+          {onExportCsv && (
+            <button
+              type="button"
+              onClick={onExportCsv}
+              disabled={isExportingCsv}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-bms-text shadow-sm hover:bg-gray-50 disabled:opacity-60"
+            >
+              <Download className="h-3.5 w-3.5 text-bms-crimson" />
+              {isExportingCsv ? 'Exporting...' : `Export CSV (${selectedMonth})`}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -136,6 +150,10 @@ export function BookingsTable({ bookings, selectedMonth }) {
                           {booking.entryStatus === 'checked_in' ? (
                             <span className="inline-block rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
                               Checked In
+                            </span>
+                          ) : booking.entryStatus === 'partially_checked_in' ? (
+                            <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                              Partial ({booking.checkedInSeats?.length || 0}/{booking.seats?.length || 0})
                             </span>
                           ) : booking.entryStatus === 'missed' ? (
                             <span className="inline-block rounded bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-800">

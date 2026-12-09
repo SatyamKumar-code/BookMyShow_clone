@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Star } from 'lucide-react';
+import { Star, ThumbsUp } from 'lucide-react';
 import { formatVotes } from '../../../shared/utils/formatters.js';
 
 export function EventCard({ event }) {
@@ -20,6 +20,13 @@ export function EventCard({ event }) {
         {event.formats?.[0] && (
           <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
             {event.formats[0]}
+          </span>
+        )}
+
+        {Number(event.interestedCount) > 0 && (
+          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-bms-green">
+            <ThumbsUp className="h-3 w-3 fill-bms-green" />
+            {event.interestedCount}
           </span>
         )}
 

@@ -4,6 +4,7 @@ import { ChevronDown, MapPin, Search, X } from 'lucide-react';
 import { CITIES } from '../utils/constants.js';
 import { useAuth } from '../../features/auth/context/AuthContext.jsx';
 import { ProfileMenu } from '../../features/auth/components/ProfileMenu.jsx';
+import { NotificationBell } from '../../features/notifications/components/NotificationBell.jsx';
 import { getRoleHomePath } from './ProtectedRoute.jsx';
 
 export function Navbar() {
@@ -87,7 +88,10 @@ export function Navbar() {
             )}
 
             {isAuthenticated ? (
-              <ProfileMenu />
+              <div className="flex items-center gap-2">
+                {!isOperationalRole && <NotificationBell />}
+                <ProfileMenu />
+              </div>
             ) : (
               <button
                 type="button"

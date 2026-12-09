@@ -28,7 +28,7 @@ const seatSubSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['available', 'locked', 'booked'],
+      enum: ['available', 'locked', 'booked', 'blocked'],
       default: 'available',
     },
     lockedBy: {
@@ -76,6 +76,27 @@ const showSchema = new mongoose.Schema(
     language: {
       type: String,
       default: 'English',
+    },
+    isCancelled: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    cancelReason: {
+      type: String,
+      default: '',
+    },
+    cancelledAt: {
+      type: Date,
+      default: null,
+    },
+    pricingConfig: {
+      enabled: { type: Boolean, default: false },
+      earlyBirdDiscountPercent: { type: Number, default: 15 },
+      earlyBirdHoursBefore: { type: Number, default: 48 },
+      surgeThresholdPercent: { type: Number, default: 70 },
+      surgeMultiplierPercent: { type: Number, default: 15 },
+      weekendSurgePercent: { type: Number, default: 10 },
     },
     seats: {
       type: [seatSubSchema],

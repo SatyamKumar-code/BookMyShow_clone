@@ -1,8 +1,13 @@
 import {
   getEventById,
+  getEventInterestedStatus,
+  getEventReviews,
   getShowSeats,
   getShowsForEvent,
+  joinShowWaitlist,
   listEvents,
+  submitEventReview,
+  toggleEventInterested,
 } from './events.service.js';
 
 export async function getEvents(req, res, next) {
@@ -50,6 +55,70 @@ export async function getEventShows(req, res, next) {
 export async function getSeatsForShow(req, res, next) {
   try {
     const data = await getShowSeats(req.params.showId);
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReviews(req, res, next) {
+  try {
+    const data = await getEventReviews(req.params.id);
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postReview(req, res, next) {
+  try {
+    const review = await submitEventReview({
+      eventId: req.params.id,
+      user: req.user,
+      rating: req.body.rating,
+      comment: req.body.comment,
+    });
+    res.status(201).json({ success: true, review });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postJoinWaitlist(req, res, next) {
+  try {
+    const entry = await joinShowWaitlist({
+      showId: req.params.showId,
+      user: req.user,
+      seatsWanted: req.body.seatsWanted,
+    });
+    res.status(201).json({
+      success: true,
+      entry,
+      message: 'Added to waitlist! We will email you if seats open up.',
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getInterestedStatus(req, res, next) {
+  try {
+    const data = await getEventInterestedStatus({
+      eventId: req.params.id,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postToggleInterested(req, res, next) {
+  try {
+    const data = await toggleEventInterested({
+      eventId: req.params.id,
+      userId: req.user.id,
+    });
     res.status(200).json({ success: true, ...data });
   } catch (err) {
     next(err);

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { Booking } from '../bookings/booking.model.js';
 import { evaluateEntryWindow } from '../bookings/entryWindow.js';
+import { compareHmacSignatures, verifyAndParseQrInput } from '../bookings/qrSecurity.js';
 import { Show } from '../events/show.model.js';
 
 function resolveDayRange(dateStr) {
@@ -29,26 +30,20 @@ function resolveDayRange(dateStr) {
  * Extract bookingCode from either plain code ("BMS-2026-...") or scanned QR JSON string.
  */
 export function parseBookingCodeFromQr(qrInput) {
-  const raw = String(qrInput || '').trim();
-  if (!raw) {
-    throw new AppError('QR payload or booking code is required', 400);
-  }
-
-  if (raw.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed?.bookingCode && typeof parsed.bookingCode === 'string') {
-        return parsed.bookingCode.trim().toUpperCase();
-      }
-    } catch {
-      throw new AppError('Invalid QR code JSON payload', 400);
-    }
-  }
-
-  return raw.toUpperCase();
+  return verifyAndParseQrInput(qrInput).bookingCode;
 }
 
 function formatTicketSnapshot(booking) {
+  const allSeats = (booking.seats || []).map((s) => s.seatId);
+  const checkedInSeats =
+    booking.checkedInSeats?.length > 0
+      ? booking.checkedInSeats
+      : booking.entryStatus === 'checked_in'
+        ? allSeats
+        : [];
+  const checkedSet = new Set(checkedInSeats);
+  const remainingSeats = allSeats.filter((s) => !checkedSet.has(s));
+
   return {
     bookingCode: booking.bookingCode,
     customerName: booking.userId?.name || 'Customer',
@@ -61,7 +56,9 @@ function formatTicketSnapshot(booking) {
     showStartTime: booking.showId?.startTime || null,
     format: booking.showId?.format || '',
     language: booking.showId?.language || '',
-    seats: (booking.seats || []).map((s) => s.seatId),
+    seats: allSeats,
+    checkedInSeats,
+    remainingSeats,
     paymentStatus: booking.paymentStatus,
     entryStatus: booking.entryStatus || 'pending',
     scannedAt: booking.scannedAt || null,
@@ -108,8 +105,15 @@ export function checkStaffVenueAccess(scannerUser, ticketVenue) {
 /**
  * Validate a scanned QR ticket atomically with venue guard + 30-min/half-time window guards.
  */
-export async function scanAndValidateTicket({ qrPayload, scannerUser, now = new Date() }) {
-  const bookingCode = parseBookingCodeFromQr(qrPayload);
+export async function scanAndValidateTicket({
+  qrPayload,
+  scannerUser,
+  seatsToCheckIn = null,
+  previewOnly = false,
+  now = new Date(),
+}) {
+  const parsedQr = verifyAndParseQrInput(qrPayload);
+  const { bookingCode } = parsedQr;
 
   const booking = await Booking.findOne({ bookingCode })
     .populate('userId', 'name email')
@@ -129,6 +133,23 @@ export async function scanAndValidateTicket({ qrPayload, scannerUser, now = new 
   }
 
   const snapshot = formatTicketSnapshot(booking);
+
+  if (
+    parsedQr.forged ||
+    (parsedQr.isJson && booking.qrSignature && !parsedQr.hasSignature) ||
+    (parsedQr.isJson &&
+      booking.qrSignature &&
+      parsedQr.hasSignature &&
+      !compareHmacSignatures(booking.qrSignature, parsedQr.providedSig))
+  ) {
+    return {
+      valid: false,
+      code: 'FORGED_QR',
+      message:
+        'Security Alert: Invalid or tampered QR signature detected. Do not grant gate entry.',
+      ticket: snapshot,
+    };
+  }
 
   const venueAccess = checkStaffVenueAccess(scannerUser, booking.venueId);
   if (!venueAccess.allowed) {
@@ -221,16 +242,67 @@ export async function scanAndValidateTicket({ qrPayload, scannerUser, now = new 
     };
   }
 
-  // Atomic check-in so concurrent scans at two gates cannot both succeed
+  // Support partial group check-in vs full group check-in
+  const allSeats = snapshot.seats;
+  const remainingSeats = snapshot.remainingSeats;
+  let targetSeats = remainingSeats;
+
+  if (Array.isArray(seatsToCheckIn) && seatsToCheckIn.length > 0) {
+    const requested = [...new Set(seatsToCheckIn.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+    const invalidRequested = requested.filter((s) => !allSeats.includes(s));
+    if (invalidRequested.length > 0) {
+      return {
+        valid: false,
+        code: 'INVALID_SEATS',
+        message: `Seat(s) ${invalidRequested.join(', ')} do not belong to booking ${bookingCode}.`,
+        ticket: snapshot,
+      };
+    }
+
+    const alreadyUsed = requested.filter((s) => !remainingSeats.includes(s));
+    if (alreadyUsed.length > 0) {
+      return {
+        valid: false,
+        code: 'ALREADY_SCANNED',
+        message: `Seat(s) ${alreadyUsed.join(', ')} are already checked in.`,
+        ticket: snapshot,
+      };
+    }
+    targetSeats = requested;
+  }
+
+  if (previewOnly) {
+    return {
+      valid: true,
+      code: 'READY_FOR_PARTIAL',
+      previewOnly: true,
+      message: `Ticket verified! ${remainingSeats.length} seat(s) awaiting entry (${remainingSeats.join(', ')}). Select seats to check in.`,
+      window: {
+        scanOpenAt: windowCheck.scanOpenAt,
+        halfTimeAt: windowCheck.halfTimeAt,
+      },
+      ticket: snapshot,
+    };
+  }
+
+  const nextCheckedIn = [...new Set([...snapshot.checkedInSeats, ...targetSeats])];
+  const nextEntryStatus =
+    nextCheckedIn.length >= allSeats.length ? 'checked_in' : 'partially_checked_in';
+
+  // Atomic check-in so concurrent scans at two gates cannot double check-in any seat
   const updated = await Booking.findOneAndUpdate(
     {
       _id: booking._id,
       paymentStatus: 'paid',
-      $or: [{ entryStatus: 'pending' }, { entryStatus: { $exists: false } }],
+      checkedInSeats: { $nin: targetSeats },
+      $or: [
+        { entryStatus: { $in: ['pending', 'partially_checked_in'] } },
+        { entryStatus: { $exists: false } },
+      ],
     },
     {
       $set: {
-        entryStatus: 'checked_in',
+        entryStatus: nextEntryStatus,
         scannedAt: now,
         scannedBy: new mongoose.Types.ObjectId(scannerUser.id),
         scannedGateLabel:
@@ -238,6 +310,9 @@ export async function scanAndValidateTicket({ qrPayload, scannerUser, now = new 
             ? 'Admin Studio'
             : scannerUser.gateLabel || 'Main Gate',
         scannedVenueName: booking.venueId?.name || '',
+      },
+      $addToSet: {
+        checkedInSeats: { $each: targetSeats },
       },
     },
     { new: true }
@@ -253,20 +328,25 @@ export async function scanAndValidateTicket({ qrPayload, scannerUser, now = new 
     return {
       valid: false,
       code: 'ALREADY_SCANNED',
-      message: 'Invalid: Ticket was just scanned at another gate.',
+      message: 'Invalid: Selected seat(s) were just scanned at another gate.',
       ticket: snapshot,
     };
   }
 
+  const updatedSnapshot = formatTicketSnapshot(updated);
+
   return {
     valid: true,
-    code: 'VALID_ENTRY',
-    message: `Valid Ticket — Entry granted for ${snapshot.seats.length} seat(s)!`,
+    code: nextEntryStatus === 'checked_in' ? 'VALID_ENTRY' : 'PARTIAL_ENTRY',
+    message:
+      nextEntryStatus === 'checked_in'
+        ? `Valid Ticket — Full entry granted (${targetSeats.join(', ')})!`
+        : `Partial Group Entry Granted for ${targetSeats.join(', ')} (${updatedSnapshot.remainingSeats.length} seat(s) still remaining: ${updatedSnapshot.remainingSeats.join(', ')}).`,
     window: {
       scanOpenAt: windowCheck.scanOpenAt,
       halfTimeAt: windowCheck.halfTimeAt,
     },
-    ticket: formatTicketSnapshot(updated),
+    ticket: updatedSnapshot,
   };
 }
 
@@ -280,12 +360,12 @@ export async function getMyScans({ user, userId, date }) {
 
   const scanFilter = {
     scannedBy: scannerObjectId,
-    entryStatus: 'checked_in',
+    entryStatus: { $in: ['checked_in', 'partially_checked_in'] },
     scannedAt: { $gte: start, $lt: end },
   };
   const totalFilter = {
     scannedBy: scannerObjectId,
-    entryStatus: 'checked_in',
+    entryStatus: { $in: ['checked_in', 'partially_checked_in'] },
   };
 
   // Staff only sees scans matching their assigned venue
@@ -306,7 +386,10 @@ export async function getMyScans({ user, userId, date }) {
     Booking.countDocuments(totalFilter),
   ]);
 
-  const todayTicketsCount = todayScans.reduce((sum, b) => sum + (b.seats?.length || 0), 0);
+  const todayTicketsCount = todayScans.reduce(
+    (sum, b) => sum + (b.checkedInSeats?.length > 0 ? b.checkedInSeats.length : b.seats?.length || 0),
+    0
+  );
 
   return {
     date: label,
@@ -395,6 +478,7 @@ export async function getUpcomingSevenDaysSchedule({ user, venueId, now = new Da
 
   const showQuery = {
     startTime: { $gte: startOfToday, $lt: sevenDaysEnd },
+    isCancelled: { $ne: true },
   };
 
   if (user?.role === 'staff') {

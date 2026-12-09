@@ -9,6 +9,16 @@ const bookedSeatSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const bookedSnackSchema = new mongoose.Schema(
+  {
+    snackId: { type: mongoose.Schema.Types.ObjectId, ref: 'SnackItem' },
+    name: { type: String, required: true },
+    price: { type: Number, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     bookingCode: {
@@ -47,6 +57,24 @@ const bookingSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    promoCode: {
+      type: String,
+      default: '',
+      uppercase: true,
+      trim: true,
+    },
+    discountAmount: {
+      type: Number,
+      default: 0,
+    },
+    snacks: {
+      type: [bookedSnackSchema],
+      default: [],
+    },
+    snacksTotal: {
+      type: Number,
+      default: 0,
+    },
     convenienceFee: {
       type: Number,
       required: true,
@@ -55,6 +83,10 @@ const bookingSchema = new mongoose.Schema(
     totalAmount: {
       type: Number,
       required: true,
+    },
+    walletAmountUsed: {
+      type: Number,
+      default: 0,
     },
     paymentStatus: {
       type: String,
@@ -96,6 +128,11 @@ const bookingSchema = new mongoose.Schema(
       enum: ['none', 'processed', 'failed'],
       default: 'none',
     },
+    refundDestination: {
+      type: String,
+      enum: ['none', 'original', 'wallet'],
+      default: 'none',
+    },
     razorpayRefundId: {
       type: String,
       default: '',
@@ -111,9 +148,17 @@ const bookingSchema = new mongoose.Schema(
     },
     entryStatus: {
       type: String,
-      enum: ['pending', 'checked_in', 'missed'],
+      enum: ['pending', 'partially_checked_in', 'checked_in', 'missed'],
       default: 'pending',
       index: true,
+    },
+    checkedInSeats: {
+      type: [String],
+      default: [],
+    },
+    qrSignature: {
+      type: String,
+      default: '',
     },
     scannedAt: {
       type: Date,

@@ -16,6 +16,10 @@ export function SeatLegend() {
       label: 'Booked',
       boxClass: 'border border-gray-300 bg-bms-booked',
     },
+    {
+      label: 'Blocked / Hold',
+      boxClass: 'border border-slate-400 bg-slate-200',
+    },
   ];
 
   return (

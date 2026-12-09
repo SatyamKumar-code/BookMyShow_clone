@@ -1,19 +1,37 @@
 import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, Radio, X } from 'lucide-react';
 import { getSocket } from '../../../app/socketClient.js';
+import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { TheaterScreen } from '../../bookings/components/TheaterScreen.jsx';
 import { adminApi } from '../api/adminApi.js';
 
 export function ShowSeatInspectorModal({ showId, onClose }) {
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
 
   const inspectorQuery = useQuery({
     queryKey: ['admin', 'show-inspector', showId],
     queryFn: () => adminApi.getShowSeatInspector(showId),
     enabled: Boolean(showId),
+  });
+
+  const blockMutation = useMutation({
+    mutationFn: ({ seatId, block }) =>
+      adminApi.toggleSeatBlock(showId, { seatIds: [seatId], block }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'show-inspector', showId] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'shows'] });
+      showToast(
+        res.status === 'blocked'
+          ? `Blocked ${res.seatIds.join(', ')} (VIP / Maintenance Hold)`
+          : `Released ${res.seatIds.join(', ')} back to Available`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
   });
 
   useEffect(() => {
@@ -35,6 +53,7 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
     socket.on('seat:locked', refresh);
     socket.on('seat:unlocked', refresh);
     socket.on('seat:booked', refresh);
+    socket.on('seat:blocked', refresh);
 
     return () => {
       socket.emit('show:leave', { showId });
@@ -42,6 +61,7 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
       socket.off('seat:locked', refresh);
       socket.off('seat:unlocked', refresh);
       socket.off('seat:booked', refresh);
+      socket.off('seat:blocked', refresh);
     };
   }, [showId, queryClient]);
 
@@ -54,6 +74,7 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
     const now = Date.now();
     let booked = 0;
     let locked = 0;
+    let blocked = 0;
     let available = 0;
     const bookedIds = [];
 
@@ -69,6 +90,8 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
       if (seat.status === 'booked') {
         booked += 1;
         bookedIds.push(seat.seatId);
+      } else if (seat.status === 'blocked') {
+        blocked += 1;
       } else if (isLockedActive) {
         locked += 1;
       } else {
@@ -90,7 +113,7 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
     const occupancy = total > 0 ? ((booked / total) * 100).toFixed(1) : '0.0';
 
     return {
-      summary: { total, booked, locked, available, occupancy },
+      summary: { total, booked, locked, blocked, available, occupancy },
       tierGroups: groups.map((g) => ({
         tier: g.tier,
         price: g.price,
@@ -154,8 +177,14 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
 
         {show && (
           <div className="mt-5 space-y-6">
+            {show.isCancelled && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+                This showtime was cancelled by management ({show.cancelReason || 'No reason provided'}). All bookings received a 100% refund.
+              </div>
+            )}
+
             {/* Summary Strip */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
               <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-center">
                 <p className="text-[11px] uppercase text-bms-muted">Total</p>
                 <p className="text-lg font-bold text-bms-text">{summary.total}</p>
@@ -167,6 +196,10 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-center">
                 <p className="text-[11px] uppercase text-amber-700">Locked</p>
                 <p className="text-lg font-bold text-amber-700">{summary.locked}</p>
+              </div>
+              <div className="rounded-lg border border-slate-300 bg-slate-100 p-3 text-center">
+                <p className="text-[11px] uppercase text-slate-600">Blocked</p>
+                <p className="text-lg font-bold text-slate-700">{summary.blocked}</p>
               </div>
               <div className="rounded-lg border border-bms-green/30 bg-bms-green/5 p-3 text-center">
                 <p className="text-[11px] uppercase text-bms-green">Available</p>
@@ -180,6 +213,11 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
 
             {/* Seat Map Grid */}
             <div className="rounded-xl border border-gray-200 bg-bms-canvas/40 p-5">
+              {!show.isCancelled && (
+                <p className="mb-3 text-center text-[11px] text-bms-muted">
+                  Click any <strong>Available</strong> seat to place a VIP/Maintenance Hold, or click a <strong>Blocked</strong> seat to release it live.
+                </p>
+              )}
               <TheaterScreen />
 
               <div className="overflow-x-auto pb-2">
@@ -197,25 +235,54 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
                           <div className="flex items-center gap-1.5">
                             {row.seats.map((seat) => {
                               const owner = bookedSeatDetails[seat.seatId];
+                              const isBlocked = seat.status === 'blocked';
+                              const isToggleable =
+                                !show.isCancelled &&
+                                seat.status !== 'booked' &&
+                                !seat.isLockedActive;
+
                               const boxClass =
                                 seat.status === 'booked'
                                   ? 'border-bms-slate bg-bms-slate text-white'
+                                  : isBlocked
+                                    ? 'border-slate-400 bg-slate-200 text-slate-600 line-through hover:border-bms-green cursor-pointer'
+                                    : seat.isLockedActive
+                                      ? 'border-amber-500 bg-amber-100 text-amber-800 animate-pulse'
+                                      : 'border-bms-green bg-white text-bms-green hover:bg-slate-100 cursor-pointer';
+
+                              const tooltip = owner
+                                ? `${seat.seatId} · Booked by ${owner.customerName} (${owner.bookingCode})`
+                                : isBlocked
+                                  ? `${seat.seatId} · Blocked (VIP / Maintenance) — click to release`
                                   : seat.isLockedActive
-                                    ? 'border-amber-500 bg-amber-100 text-amber-800 animate-pulse'
-                                    : 'border-bms-green bg-white text-bms-green';
+                                    ? `${seat.seatId} · Locked in checkout`
+                                    : `${seat.seatId} · Available — click to block`;
 
                               return (
                                 <div key={seat.seatId} className="flex items-center">
-                                  <span
-                                    title={
-                                      owner
-                                        ? `${seat.seatId} · Booked by ${owner.customerName} (${owner.bookingCode})`
-                                        : `${seat.seatId} · ${seat.status}`
-                                    }
-                                    className={`flex h-7 w-7 items-center justify-center rounded border text-[10px] font-bold ${boxClass}`}
-                                  >
-                                    {seat.number}
-                                  </span>
+                                  {isToggleable ? (
+                                    <button
+                                      type="button"
+                                      disabled={blockMutation.isPending}
+                                      onClick={() =>
+                                        blockMutation.mutate({
+                                          seatId: seat.seatId,
+                                          block: !isBlocked,
+                                        })
+                                      }
+                                      title={tooltip}
+                                      className={`flex h-7 w-7 items-center justify-center rounded border text-[10px] font-bold transition ${boxClass}`}
+                                    >
+                                      {seat.number}
+                                    </button>
+                                  ) : (
+                                    <span
+                                      title={tooltip}
+                                      className={`flex h-7 w-7 items-center justify-center rounded border text-[10px] font-bold ${boxClass}`}
+                                    >
+                                      {seat.number}
+                                    </span>
+                                  )}
                                   {seat.isAisleAfter && <div className="w-5" />}
                                 </div>
                               );
@@ -237,6 +304,10 @@ export function ShowSeatInspectorModal({ showId, onClose }) {
                 <span className="flex items-center gap-1.5">
                   <span className="h-3.5 w-3.5 rounded border border-amber-500 bg-amber-100" />
                   Locked (Checkout)
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="h-3.5 w-3.5 rounded border border-slate-400 bg-slate-200" />
+                  Blocked / Hold
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="h-3.5 w-3.5 rounded border border-bms-green bg-white" />

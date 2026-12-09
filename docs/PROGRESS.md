@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 17 Complete — All Phases (0–17) Finished!
+**Current Status:** Phase 36 Complete — Production Reliability Roadmap (`docs/PRODUCTION_RELIABILITY_ROADMAP.md`) ready. Awaiting confirmation to start Phase 37.
 
 ---
 
@@ -114,3 +114,122 @@
 - [x] Upgrade `StaffManagementPanel.jsx` with City/Venue selector on Staff create, Edit/Transfer Venue & Reset Password modal, and Venue filter on Directory & Daily Scan Report
 - [x] Upgrade `StaffDashboardPage.jsx` & `QrTicketScanner.jsx` to show assigned Venue/Gate badge and `WRONG_VENUE` rejection alert
 - [x] Run end-to-end syntax, logic, and Vite build verification, and sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Production Upgrades Roadmap (`docs/PRODUCTION_UPGRADES_ROADMAP.md`)
+
+## Phase 18: Promo Codes & F&B Snacks Add-ons (Backend)
+- [x] Create `PromoCode` and `SnackItem` Mongoose models + seed default multiplex combos
+- [x] Implement Admin Promo & Snack CRUD (`/api/admin/promos`, `/api/admin/snacks`)
+- [x] Add `POST /api/bookings/validate-promo` and integrate promo discounts + F&B totals into `createCheckoutOrder`, `verifyPayment`, and `cancelBooking`
+
+## Phase 19: Promo/F&B Checkout UI, Contiguous Seat Picker & Email Service
+- [x] Install `nodemailer` in `server/` and implement `email.service.js` (M-ticket QR & refund emails with safe dev fallback)
+- [x] Build "How Many Seats?" `SeatCountModal` & `findBestContiguousSeats` helper on `SeatSelectionPage`
+- [x] Add Promo Code input & F&B Snacks add-on selector to `CheckoutPage` and show F&B + discount details on `TicketPage`
+
+## Phase 20: Verified Attendee Reviews & Show Waitlist ("Notify Me")
+- [x] Create `Review` model and `POST/GET /api/events/:id/reviews` (restricted to `checked_in` / `partially_checked_in` attendees, recalculating `Event.rating` & `votesCount`)
+- [x] Create `Waitlist` model and `POST /api/events/shows/:showId/waitlist` + automatic notification hook on user cancellation
+- [x] Build Reviews section on `EventDetailsPage` and Waitlist banner on `SeatSelectionPage` / `EventDetailsPage`
+
+## Phase 21: Admin Show Cancellation (100% Refund) & Live Seat Block / VIP Hold
+- [x] Extend `Show` schema (`isCancelled`, `cancelReason`, seat status `'blocked'`)
+- [x] Implement `POST /api/admin/shows/:showId/cancel` (100% full refund to all paid bookings + Socket/email notification)
+- [x] Implement `PATCH /api/admin/shows/:showId/seats/block` + real-time `seat:blocked` broadcast & interactive click-to-block in `ShowSeatInspectorModal`
+
+## Phase 22: Admin CSV Monthly Revenue & GST Export
+- [x] Implement `GET /api/admin/bookings/export?month=YYYY-MM` generating itemized CSV with GST, discounts, F&B, refunds, and lifecycle columns
+- [x] Add `"Export CSV"` button and month-synced download in `AdminDashboardPage` / `BookingsTable`
+
+## Phase 23: HMAC-Signed QR, Partial Group Check-In & Scan Audio/Haptics
+- [x] Add HMAC SHA-256 QR payload signing & tamper verification (`FORGED_QR`) in `bookings.service.js` & `staff.service.js`
+- [x] Support `checkedInSeats` & `'partially_checked_in'` status in `Booking`, `POST /api/staff/scan`, and `QrTicketScanner.jsx`
+- [x] Add Web Audio API scan chimes + mobile `navigator.vibrate` feedback in `QrTicketScanner.jsx`
+
+## Phase 24: Frontend Lazy Code-Splitting & Bundle Optimization
+- [x] Convert `/admin`, `/staff`, and booking pages in `App.jsx` to `React.lazy` + `Suspense` fallback
+- [x] Verify `vite build` eliminates the >500 kB main chunk warning
+
+## Phase 25: Automated Test Suite, Full Verification & Docs Sync
+- [x] Build `server/tests/` suite using `node:test` + `node:assert` covering lock rules, promo/F&B/refund math, contiguous seat picker, HMAC QR, partial check-in, venue guards, and monthly analytics
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Enterprise Upgrades Roadmap (`docs/ENTERPRISE_UPGRADES_ROADMAP.md`)
+
+## Phase 26: BMS Wallet & Zero-Fee Instant Refund (Backend + Frontend)
+- [x] Add `User.walletBalance`, `WalletTransaction` schema, and `Booking.walletAmountUsed` / `refundDestination`
+- [x] Implement `GET /api/bookings/wallet`, atomic Wallet / Split payment in `create-order` & `verify-payment`, and 0%-fee Instant Wallet refund in `POST /api/bookings/:bookingCode/cancel`
+- [x] Update `CancelBookingModal`, `CheckoutPage`, and `MyBookingsPage` with Wallet balance, split-pay toggle, and transaction ledger
+
+## Phase 27: Multi-Day Bulk Show Scheduler & Screen Conflict Guard (Backend + Frontend)
+- [x] Implement `assertNoScreenConflict` (event duration + turnover buffer) for single & bulk show scheduling and `POST /api/admin/shows/bulk`
+- [x] Add Bulk Multi-Day & Time-Slot Scheduler mode + conflict summary UI in `AdminDashboardPage`
+
+## Phase 28: Dynamic Pricing Engine — Early-Bird & "Filling Fast" Surge (Backend + Frontend)
+- [x] Extend `Show` schema with opt-in `pricingConfig` and create pure `computeDynamicSeatPrice` engine
+- [x] Integrate authoritative dynamic pricing into `getShowSeats`, `createCheckoutOrder`, Admin Show form, and `SeatSelectionPage`
+
+## Phase 29: YouTube Trailer Modal, Seat View Quality Tags & Shareable Pass
+- [x] Add `Event.trailerUrl` (`EventFormModal` + `seed.js`) and safe `TrailerModal` on `EventDetailsPage` / `EventCard`
+- [x] Add `getSeatViewQuality` tags to `SeatItem` tooltips and Share Pass / Copy Invite actions on `TicketPage` & `SeatSelectionPage`
+
+## Phase 30: Admin Box Office Charts & Security Audit Trail Log (Backend + Frontend)
+- [x] Create `AuditLog` model, record Admin mutations automatically, add `GET /api/admin/audit-logs`, and compute `charts` metrics in `GET /api/admin/bookings`
+- [x] Build `AdminAnalyticsCharts` visual dashboard and `"Audit Log"` tab in `AdminDashboardPage`
+
+## Phase 31: Enterprise Regression Tests, Verification & Final Docs Sync
+- [x] Expand `server/tests/` (`node:test`) for Wallet, Screen Conflicts, Dynamic Pricing, Seat Quality, and Box Office Charts
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Consumer Engagement & Integration Roadmap (`docs/CONSUMER_ENGAGEMENT_AND_TESTING_ROADMAP.md`)
+
+## Phase 32: BMS Wallet Top-Up & Forgot/Reset Password OTP Flow (Backend + Frontend)
+- [x] Extend `User` (`resetOtpHash`, `resetOtpExpiresAt`) and `WalletTransaction.source` (`'topup'`)
+- [x] Implement `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, and `POST /api/bookings/wallet/topup`
+- [x] Add Forgot/Reset OTP view in `AuthModal` and Wallet Top-Up UI in `MyBookingsPage`
+
+## Phase 33: Refer & Earn (`₹100` Wallet Credit) & Loyalty Tier System (Backend + Frontend)
+- [x] Add `referralCode`, `referredBy`, `referralRewarded`, `loyaltyPoints`, and `loyaltyTier` to `User`
+- [x] Credit `₹100` referral bonus to referrer + invitee on first paid booking and update loyalty points/tier
+- [x] Add Referral Code signup input in `AuthModal` and Refer & Earn + Loyalty badge card in `MyBookingsPage`
+
+## Phase 34: In-App Notification Bell & "Interested 👍" Event Watchlist (Backend + Frontend)
+- [x] Create `Notification` model & endpoints (`/api/notifications`) + `POST /api/events/:id/interested` watchlist toggle
+- [x] Persist in-app notifications on booking confirmation, refunds, waitlist alerts, and referral rewards
+- [x] Add Notification Bell dropdown in `Navbar` and "Interested 👍" toggle on `EventDetailsPage` & `EventCard`
+
+## Phase 35: Express HTTP Integration & RBAC Test Suite
+- [x] Build `server/tests/httpIntegration.test.js` covering JWT `401` auth guards, Admin/Staff/Customer `403` RBAC isolation, `/api/health`, Wallet Top-Up, OTP reset, and Loyalty tier math
+
+## Phase 36: End-to-End Verification & Final Docs Sync
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Production Reliability Roadmap (`docs/PRODUCTION_RELIABILITY_ROADMAP.md`)
+
+## Phase 37: Verified Razorpay Webhook, Session Security (`tokenVersion`) & `.ics` Pass
+- [ ] Capture `req.rawBody` in `app.js` and implement HMAC-verified `POST /api/bookings/webhook/razorpay` for idempotent `payment.captured` recovery
+- [ ] Add `User.tokenVersion` verification in `verifyJWT`, plus `POST /api/auth/change-password` and `POST /api/auth/logout-all`
+- [ ] Add Security/Sessions modal in `ProfileMenu` and `"Add to Calendar (.ics)"` pass download on `TicketPage`
+
+## Phase 38: 2-Hour Show Reminder Scheduler & Admin Observability Dashboard
+- [ ] Add `Booking.reminderSent`, build `reminderJob.js` worker, and dispatch 2-hour pre-show email & in-app alerts
+- [ ] Build `metrics.js` telemetry tracker & `GET /api/admin/system-health` + `"System Health"` tab in `AdminDashboardPage`
+
+## Phase 39: BMS Gift Cards / E-Vouchers System (Backend + Frontend)
+- [ ] Create `GiftCard` model & endpoints (`/api/bookings/gift-cards/my`, `/purchase`, `/validate`)
+- [ ] Integrate Gift Card partial/full balance deduction & cancellation restoration in `bookings.service.js`
+- [ ] Add Gift Card redemption in `CheckoutPage` and Gift Card buy/wallet panel in `MyBookingsPage`
+
+## Phase 40: Production Reliability & Gift Card Regression Tests (`node:test`)
+- [ ] Add automated unit & Express integration tests for Webhook HMAC, `tokenVersion` revocation, `.ics` generator, Gift Cards, and Telemetry
+
+## Phase 41: Final Full Verification & Docs Sync
+- [ ] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`

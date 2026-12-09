@@ -50,11 +50,62 @@ export const adminApi = {
     return data.show;
   },
 
+  async bulkScheduleShows(payload) {
+    const { data } = await apiClient.post('/admin/shows/bulk', payload);
+    return data;
+  },
+
+  async cancelShow(showId, reason) {
+    const { data } = await apiClient.post(`/admin/shows/${showId}/cancel`, { reason });
+    return data;
+  },
+
+  async toggleSeatBlock(showId, { seatIds, block }) {
+    const { data } = await apiClient.patch(`/admin/shows/${showId}/seats/block`, {
+      seatIds,
+      block,
+    });
+    return data;
+  },
+
   async getBookingsAnalytics(month) {
     const { data } = await apiClient.get('/admin/bookings', {
       params: month ? { month } : {},
     });
-    return { month: data.month, stats: data.stats, bookings: data.bookings };
+    return {
+      month: data.month,
+      stats: data.stats,
+      charts: data.charts || null,
+      bookings: data.bookings,
+    };
+  },
+
+  async getAuditLogs({ action = 'all', limit = 60 } = {}) {
+    const { data } = await apiClient.get('/admin/audit-logs', {
+      params: { action, limit },
+    });
+    return data.logs || [];
+  },
+
+  async exportBookingsCsv(month) {
+    const response = await apiClient.get('/admin/bookings/export', {
+      params: month ? { month } : {},
+      responseType: 'blob',
+    });
+    const disposition = response.headers?.['content-disposition'] || '';
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const filename = match?.[1] || `bookmyshow-revenue-${month || 'monthly'}.csv`;
+
+    const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+    return { filename };
   },
 
   async purgeCache() {
@@ -95,5 +146,35 @@ export const adminApi = {
     if (venueId && venueId !== 'all') params.venueId = venueId;
     const { data } = await apiClient.get('/admin/staff-scans', { params });
     return data;
+  },
+
+  async getPromos() {
+    const { data } = await apiClient.get('/admin/promos');
+    return data.promos || [];
+  },
+
+  async createPromo(payload) {
+    const { data } = await apiClient.post('/admin/promos', payload);
+    return data.promo;
+  },
+
+  async updatePromo(id, payload) {
+    const { data } = await apiClient.patch(`/admin/promos/${id}`, payload);
+    return data.promo;
+  },
+
+  async getSnacks() {
+    const { data } = await apiClient.get('/admin/snacks');
+    return data.snacks || [];
+  },
+
+  async createSnack(payload) {
+    const { data } = await apiClient.post('/admin/snacks', payload);
+    return data.snack;
+  },
+
+  async updateSnack(id, payload) {
+    const { data } = await apiClient.patch(`/admin/snacks/${id}`, payload);
+    return data.snack;
   },
 };

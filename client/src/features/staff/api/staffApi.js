@@ -1,8 +1,12 @@
 import { apiClient } from '../../../app/apiClient.js';
 
 export const staffApi = {
-  async scanTicket(qrPayload) {
-    const { data } = await apiClient.post('/staff/scan', { qrPayload });
+  async scanTicket(qrPayload, options = {}) {
+    const { data } = await apiClient.post('/staff/scan', {
+      qrPayload,
+      seatsToCheckIn: options.seatsToCheckIn,
+      previewOnly: Boolean(options.previewOnly),
+    });
     return data;
   },
 

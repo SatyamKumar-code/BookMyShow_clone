@@ -4,18 +4,21 @@ import {
   getUserById,
   loginUser,
   registerUser,
+  requestPasswordReset,
+  resetPasswordWithOtp,
   updatePreferredCity,
 } from './auth.service.js';
 
 export async function register(req, res, next) {
   try {
-    const { name, email, password, preferredCity, adminCode } = req.body;
+    const { name, email, password, preferredCity, adminCode, referralCode } = req.body;
     const { user, token } = await registerUser({
       name,
       email,
       password,
       preferredCity,
       adminCode,
+      referralCode,
     });
 
     res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
@@ -58,6 +61,28 @@ export async function updateCity(req, res, next) {
   try {
     const user = await updatePreferredCity(req.user.id, req.body.city);
     res.status(200).json({ success: true, user });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function forgotPassword(req, res, next) {
+  try {
+    const result = await requestPasswordReset({ email: req.body?.email });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetPassword(req, res, next) {
+  try {
+    const result = await resetPasswordWithOtp({
+      email: req.body?.email,
+      otp: req.body?.otp,
+      newPassword: req.body?.newPassword,
+    });
+    res.status(200).json({ success: true, ...result });
   } catch (err) {
     next(err);
   }

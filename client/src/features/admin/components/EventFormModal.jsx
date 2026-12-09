@@ -10,6 +10,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
   const [rating, setRating] = useState(8.8);
   const [posterUrl, setPosterUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
+  const [trailerUrl, setTrailerUrl] = useState('');
   const [selectedGenres, setSelectedGenres] = useState(['Action']);
   const [selectedLanguages, setSelectedLanguages] = useState(['English', 'Hindi']);
   const [selectedFormats, setSelectedFormats] = useState(['2D']);
@@ -26,6 +27,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
       setRating(initialEvent.rating || 8.5);
       setPosterUrl(initialEvent.posterUrl || '');
       setBannerUrl(initialEvent.bannerUrl || '');
+      setTrailerUrl(initialEvent.trailerUrl || '');
       setSelectedGenres(initialEvent.genres || []);
       setSelectedLanguages(initialEvent.languages || ['English']);
       setSelectedFormats(initialEvent.formats || ['2D']);
@@ -41,6 +43,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
         'https://images.unsplash.com/photo-1536440136628-849c177e76a1?auto=format&fit=crop&w=600&h=900&q=80'
       );
       setBannerUrl('');
+      setTrailerUrl('');
       setSelectedGenres(['Action', 'Thriller']);
       setSelectedLanguages(['Hindi', 'English']);
       setSelectedFormats(['2D', 'IMAX 2D']);
@@ -68,6 +71,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
         rating: Number(rating),
         posterUrl: posterUrl.trim(),
         bannerUrl: bannerUrl.trim() || posterUrl.trim(),
+        trailerUrl: trailerUrl.trim(),
         genres: selectedGenres,
         languages: selectedLanguages,
         formats: selectedFormats,
@@ -180,6 +184,19 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
                 value={bannerUrl}
                 onChange={(e) => setBannerUrl(e.target.value)}
                 placeholder="Wide backdrop image URL"
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">
+                YouTube Trailer URL (optional)
+              </label>
+              <input
+                type="url"
+                value={trailerUrl}
+                onChange={(e) => setTrailerUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=..."
                 className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
               />
             </div>

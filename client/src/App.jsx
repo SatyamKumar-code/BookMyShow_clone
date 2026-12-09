@@ -6,6 +6,8 @@ import { Footer } from './shared/components/Footer.jsx';
 import { AuthModal } from './features/auth/components/AuthModal.jsx';
 import { ProtectedRoute } from './shared/components/ProtectedRoute.jsx';
 import { AdminDashboardPage } from './features/admin/pages/AdminDashboardPage.jsx';
+import { HomePage } from './features/events/pages/HomePage.jsx';
+import { EventDetailsPage } from './features/events/pages/EventDetailsPage.jsx';
 
 function ComingSoonSection({ title, subtitle }) {
   const { selectedCity, user } = useAuth();
@@ -35,12 +37,14 @@ export default function App() {
           <Navbar />
           <main className="flex-1">
             <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/events/:id" element={<EventDetailsPage />} />
               <Route
-                path="/"
+                path="/shows/:showId/seats"
                 element={
                   <ComingSoonSection
-                    title="Discover Movies, Concerts & Live Events"
-                    subtitle="Phase 2 Auth & City Navigation ready — Event Discovery carousels arrive in Phase 4."
+                    title="Interactive Theater Seat Map"
+                    subtitle="Real-time atomic seat locking & Socket.io seat grid arrive in Phase 5."
                   />
                 }
               />

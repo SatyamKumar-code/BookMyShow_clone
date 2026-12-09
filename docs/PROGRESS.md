@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 3 Complete — Awaiting confirmation to start Phase 4.
+**Current Status:** Phase 4 Complete — Awaiting confirmation to start Phase 5.
 
 ---
 
@@ -30,10 +30,10 @@
 - [x] Add database seed script for instant demo events, venues, and showtimes
 
 ## Phase 4: `events` Feature (Backend + Frontend)
-- [ ] Implement Redis-cached `GET /api/events` & `GET /api/events/:id` endpoints
-- [ ] Implement `/api/events/:id/shows` and `/api/events/shows/:showId/seats`
-- [ ] Build BookMyShow-style `HomePage` (horizontal `2:3` poster carousels, rating badges, search & filter bar)
-- [ ] Build `EventDetailsPage` (banner, metadata, date strip, grouped venue showtime pills)
+- [x] Implement Redis-cached `GET /api/events` & `GET /api/events/:id` endpoints
+- [x] Implement `/api/events/:id/shows` and `/api/events/shows/:showId/seats`
+- [x] Build BookMyShow-style `HomePage` (horizontal `2:3` poster carousels, rating badges, search & filter bar)
+- [x] Build `EventDetailsPage` (banner, metadata, date strip, grouped venue showtime pills)
 
 ## Phase 5: `bookings` Feature (Real-Time Seat Map, Checkout & QR Ticket)
 - [ ] Implement atomic 5-minute seat locking via MongoDB `findOneAndUpdate` + Redis rate limiting + background expired-lock cleanup job

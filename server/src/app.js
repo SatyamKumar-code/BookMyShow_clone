@@ -10,6 +10,7 @@ import { notFoundHandler, errorHandler } from './middlewares/errorHandler.js';
 import authRoutes from './features/auth/auth.routes.js';
 import adminRoutes from './features/admin/admin.routes.js';
 import eventsRoutes from './features/events/events.routes.js';
+import bookingsRoutes from './features/bookings/bookings.routes.js';
 import dns from "node:dns";
 
 export function createApp() {
@@ -68,6 +69,7 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/events', eventsRoutes);
+  app.use('/api/bookings', bookingsRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

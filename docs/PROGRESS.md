@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 4 Complete — Awaiting confirmation to start Phase 5.
+**Current Status:** Phase 5 Complete — Awaiting confirmation to start Phase 6.
 
 ---
 
@@ -36,11 +36,11 @@
 - [x] Build `EventDetailsPage` (banner, metadata, date strip, grouped venue showtime pills)
 
 ## Phase 5: `bookings` Feature (Real-Time Seat Map, Checkout & QR Ticket)
-- [ ] Implement atomic 5-minute seat locking via MongoDB `findOneAndUpdate` + Redis rate limiting + background expired-lock cleanup job
-- [ ] Implement Socket.io room handlers (`show:join`, `show:leave`) + Redis Adapter broadcasts (`seat:locked`, `seat:unlocked`, `seat:booked`)
-- [ ] Implement Razorpay test order creation & payment verification + `qrcode` ticket generation
-- [ ] Build `SeatSelectionPage` (curved SVG screen, row-wise grid with aisles, hover tooltips, 4-state legend, 5-min countdown timer, sticky bottom bar)
-- [ ] Build `CheckoutPage`, `TicketPage` (QR pass), and `MyBookingsPage`
+- [x] Implement atomic 5-minute seat locking via MongoDB `findOneAndUpdate` + Redis rate limiting + background expired-lock cleanup job
+- [x] Implement Socket.io room handlers (`show:join`, `show:leave`) + Redis Adapter broadcasts (`seat:locked`, `seat:unlocked`, `seat:booked`)
+- [x] Implement Razorpay test order creation & payment verification + `qrcode` ticket generation
+- [x] Build `SeatSelectionPage` (curved SVG screen, row-wise grid with aisles, hover tooltips, 4-state legend, 5-min countdown timer, sticky bottom bar)
+- [x] Build `CheckoutPage`, `TicketPage` (QR pass), and `MyBookingsPage`
 
 ## Phase 6: Deployment Config, Verification & Documentation
 - [ ] Create `render.yaml` Blueprint (Static Site `client` + Web Service `server` + `REDIS_URL` env var)

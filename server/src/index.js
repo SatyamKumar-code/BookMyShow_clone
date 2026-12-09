@@ -11,6 +11,8 @@ import {
   redisSubClient,
 } from './config/redis.js';
 import { createApp } from './app.js';
+import { registerBookingSocketHandlers } from './features/bookings/bookings.socket.js';
+import { startLockCleanupJob } from './jobs/lockCleanup.js';
 
 async function bootstrap() {
   const app = createApp();
@@ -47,6 +49,8 @@ async function bootstrap() {
 
   // Expose io on app for controllers/services in later phases
   app.set('io', io);
+  registerBookingSocketHandlers(io);
+  const cleanupTimer = startLockCleanupJob(io);
 
   io.on('connection', (socket) => {
     console.log(`[Socket.io:${env.instanceId}] Client connected: ${socket.id}`);
@@ -64,6 +68,7 @@ async function bootstrap() {
 
   const shutdown = async (signal) => {
     console.log(`[Server:${env.instanceId}] ${signal} received, shutting down gracefully...`);
+    clearInterval(cleanupTimer);
     io.close();
     httpServer.close(async () => {
       await disconnectRedis();

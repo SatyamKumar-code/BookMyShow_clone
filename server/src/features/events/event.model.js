@@ -1,0 +1,94 @@
+import mongoose from 'mongoose';
+
+const eventSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      required: [true, 'Event title is required'],
+      trim: true,
+      maxlength: [140, 'Title cannot exceed 140 characters'],
+    },
+    slug: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+    },
+    description: {
+      type: String,
+      required: [true, 'Description is required'],
+      trim: true,
+      maxlength: [2000, 'Description cannot exceed 2000 characters'],
+    },
+    category: {
+      type: String,
+      enum: ['Movie', 'Concert', 'Comedy', 'Sports'],
+      default: 'Movie',
+      index: true,
+    },
+    genres: {
+      type: [String],
+      default: [],
+    },
+    languages: {
+      type: [String],
+      default: ['English'],
+    },
+    formats: {
+      type: [String],
+      default: ['2D'],
+    },
+    durationMinutes: {
+      type: Number,
+      default: 120,
+      min: [15, 'Duration must be at least 15 minutes'],
+    },
+    releaseDate: {
+      type: Date,
+      default: Date.now,
+    },
+    rating: {
+      type: Number,
+      default: 8.5,
+      min: 0,
+      max: 10,
+    },
+    votesCount: {
+      type: Number,
+      default: 1200,
+      min: 0,
+    },
+    posterUrl: {
+      type: String,
+      required: [true, 'Poster URL is required'],
+      trim: true,
+    },
+    bannerUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    cities: {
+      type: [String],
+      default: [],
+      index: true,
+    },
+    isFeatured: {
+      type: Boolean,
+      default: false,
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+eventSchema.index({ title: 'text', description: 'text', genres: 'text' });
+
+export const Event = mongoose.model('Event', eventSchema);

@@ -5,6 +5,7 @@ import { Navbar } from './shared/components/Navbar.jsx';
 import { Footer } from './shared/components/Footer.jsx';
 import { AuthModal } from './features/auth/components/AuthModal.jsx';
 import { ProtectedRoute } from './shared/components/ProtectedRoute.jsx';
+import { AdminDashboardPage } from './features/admin/pages/AdminDashboardPage.jsx';
 
 function ComingSoonSection({ title, subtitle }) {
   const { selectedCity, user } = useAuth();
@@ -58,10 +59,7 @@ export default function App() {
                 path="/admin"
                 element={
                   <ProtectedRoute requiredRole="admin">
-                    <ComingSoonSection
-                      title="Admin Studio"
-                      subtitle="Admin RBAC guard verified — Event & Seat Grid Builder arrives in Phase 3."
-                    />
+                    <AdminDashboardPage />
                   </ProtectedRoute>
                 }
               />

@@ -6,7 +6,7 @@ import { env } from './env.js';
  * and managed TLS Redis providers like Upstash or Render Key Value (rediss://).
  */
 function createRedisClient(label) {
-  const isTls = env.redisUrl.startsWith('rediss://');
+  const isTls = Boolean(env.redisUrl && env.redisUrl.startsWith('rediss://'));
 
   const client = new Redis(env.redisUrl, {
     maxRetriesPerRequest: 3,

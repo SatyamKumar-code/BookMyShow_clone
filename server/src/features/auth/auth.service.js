@@ -48,7 +48,7 @@ export async function registerUser({ name, email, password, preferredCity, admin
 
   let role = 'user';
   if (adminCode) {
-    if (adminCode !== env.adminInviteCode) {
+    if (!env.adminInviteCode || adminCode !== env.adminInviteCode) {
       throw new AppError('Invalid admin invite code', 403);
     }
     role = 'admin';

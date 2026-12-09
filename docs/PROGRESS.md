@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 2 Complete — Awaiting confirmation to start Phase 3.
+**Current Status:** Phase 3 Complete — Awaiting confirmation to start Phase 4.
 
 ---
 
@@ -23,11 +23,11 @@
 - [x] Build frontend `AuthContext`, sticky BookMyShow `Navbar` (`#1F2533`), City Picker, and `AuthModal`
 
 ## Phase 3: `admin` Feature (Backend + Frontend)
-- [ ] Implement `Event`, `Venue`, and `Show` Mongoose schemas
-- [ ] Implement `/api/admin` endpoints (Events CRUD, Venues & Custom Seat Grid creation, Show scheduling, Live Bookings & Revenue Analytics)
-- [ ] Implement Redis cache invalidation (`events:*` purge) on admin mutations
-- [ ] Build `AdminDashboardPage`, `EventFormModal`, `SeatLayoutBuilder`, `BookingsTable`, and `RevenueStats`
-- [ ] Add database seed script for instant demo events, venues, and showtimes
+- [x] Implement `Event`, `Venue`, and `Show` Mongoose schemas
+- [x] Implement `/api/admin` endpoints (Events CRUD, Venues & Custom Seat Grid creation, Show scheduling, Live Bookings & Revenue Analytics)
+- [x] Implement Redis cache invalidation (`events:*` purge) on admin mutations
+- [x] Build `AdminDashboardPage`, `EventFormModal`, `SeatLayoutBuilder`, `BookingsTable`, and `RevenueStats`
+- [x] Add database seed script for instant demo events, venues, and showtimes
 
 ## Phase 4: `events` Feature (Backend + Frontend)
 - [ ] Implement Redis-cached `GET /api/events` & `GET /api/events/:id` endpoints

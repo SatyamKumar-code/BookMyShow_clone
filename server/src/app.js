@@ -8,8 +8,16 @@ import { getMongoStatus } from './config/db.js';
 import { getRedisStatus } from './config/redis.js';
 import { notFoundHandler, errorHandler } from './middlewares/errorHandler.js';
 import authRoutes from './features/auth/auth.routes.js';
+import adminRoutes from './features/admin/admin.routes.js';
+import dns from "node:dns";
 
 export function createApp() {
+
+  dns.setServers([
+      "8.8.8.8",
+      "8.8.4.4"
+  ])
+  
   const app = express();
 
   // Trust Nginx / Render reverse proxy headers for cookies & rate-limiting IP
@@ -57,6 +65,7 @@ export function createApp() {
 
   // Feature routes
   app.use('/api/auth', authRoutes);
+  app.use('/api/admin', adminRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

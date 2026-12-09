@@ -1,0 +1,80 @@
+import mongoose from 'mongoose';
+
+const tierSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    rows: {
+      type: [String],
+      required: true,
+      validate: {
+        validator: (arr) => Array.isArray(arr) && arr.length > 0,
+        message: 'Each tier must specify at least one row',
+      },
+    },
+    price: {
+      type: Number,
+      required: true,
+      min: [50, 'Ticket price must be at least 50 INR'],
+    },
+  },
+  { _id: false }
+);
+
+const venueSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: [true, 'Venue name is required'],
+      trim: true,
+    },
+    city: {
+      type: String,
+      required: [true, 'City is required'],
+      trim: true,
+      index: true,
+    },
+    address: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    screenName: {
+      type: String,
+      trim: true,
+      default: 'Audi 1',
+    },
+    layoutConfig: {
+      rows: {
+        type: Number,
+        required: true,
+        min: 1,
+        max: 20,
+        default: 8,
+      },
+      cols: {
+        type: Number,
+        required: true,
+        min: 4,
+        max: 24,
+        default: 12,
+      },
+      aisles: {
+        type: [Number],
+        default: [6],
+      },
+      tiers: {
+        type: [tierSchema],
+        required: true,
+      },
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+export const Venue = mongoose.model('Venue', venueSchema);

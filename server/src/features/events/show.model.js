@@ -1,0 +1,139 @@
+import mongoose from 'mongoose';
+
+const seatSubSchema = new mongoose.Schema(
+  {
+    seatId: {
+      type: String,
+      required: true,
+    },
+    row: {
+      type: String,
+      required: true,
+    },
+    number: {
+      type: Number,
+      required: true,
+    },
+    isAisleAfter: {
+      type: Boolean,
+      default: false,
+    },
+    tier: {
+      type: String,
+      required: true,
+    },
+    price: {
+      type: Number,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['available', 'locked', 'booked'],
+      default: 'available',
+    },
+    lockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    lockExpiresAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
+const showSchema = new mongoose.Schema(
+  {
+    eventId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Event',
+      required: true,
+      index: true,
+    },
+    venueId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Venue',
+      required: true,
+      index: true,
+    },
+    city: {
+      type: String,
+      required: true,
+      trim: true,
+      index: true,
+    },
+    startTime: {
+      type: Date,
+      required: true,
+      index: true,
+    },
+    format: {
+      type: String,
+      default: '2D',
+    },
+    language: {
+      type: String,
+      default: 'English',
+    },
+    seats: {
+      type: [seatSubSchema],
+      default: [],
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+showSchema.index({ eventId: 1, city: 1, startTime: 1 });
+
+/**
+ * Deterministically build an array of seat subdocuments from a Venue layoutConfig.
+ */
+export function generateSeatsFromLayout(layoutConfig) {
+  const rowCount = Number(layoutConfig?.rows) || 8;
+  const colCount = Number(layoutConfig?.cols) || 12;
+  const aisles = new Set((layoutConfig?.aisles || []).map(Number));
+  const tiers = layoutConfig?.tiers || [];
+
+  const rowTierMap = new Map();
+  for (const tier of tiers) {
+    for (const rowLabel of tier.rows || []) {
+      rowTierMap.set(String(rowLabel).toUpperCase(), {
+        name: tier.name,
+        price: Number(tier.price),
+      });
+    }
+  }
+
+  const fallbackTier = tiers[0] || { name: 'Standard', price: 250 };
+  const seats = [];
+
+  for (let r = 0; r < rowCount; r += 1) {
+    const rowLabel = String.fromCharCode(65 + r);
+    const tierInfo = rowTierMap.get(rowLabel) || {
+      name: fallbackTier.name,
+      price: Number(fallbackTier.price),
+    };
+
+    for (let c = 1; c <= colCount; c += 1) {
+      seats.push({
+        seatId: `${rowLabel}${c}`,
+        row: rowLabel,
+        number: c,
+        isAisleAfter: aisles.has(c),
+        tier: tierInfo.name,
+        price: tierInfo.price,
+        status: 'available',
+        lockedBy: null,
+        lockExpiresAt: null,
+      });
+    }
+  }
+
+  return seats;
+}
+
+export const Show = mongoose.model('Show', showSchema);

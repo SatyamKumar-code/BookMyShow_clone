@@ -1,0 +1,312 @@
+import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import { CITIES, FORMATS, GENRES, LANGUAGES } from '../../../shared/utils/constants.js';
+
+export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmitting }) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState('Movie');
+  const [durationMinutes, setDurationMinutes] = useState(140);
+  const [rating, setRating] = useState(8.8);
+  const [posterUrl, setPosterUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
+  const [selectedGenres, setSelectedGenres] = useState(['Action']);
+  const [selectedLanguages, setSelectedLanguages] = useState(['English', 'Hindi']);
+  const [selectedFormats, setSelectedFormats] = useState(['2D']);
+  const [selectedCities, setSelectedCities] = useState(['Mumbai']);
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (initialEvent) {
+      setTitle(initialEvent.title || '');
+      setDescription(initialEvent.description || '');
+      setCategory(initialEvent.category || 'Movie');
+      setDurationMinutes(initialEvent.durationMinutes || 120);
+      setRating(initialEvent.rating || 8.5);
+      setPosterUrl(initialEvent.posterUrl || '');
+      setBannerUrl(initialEvent.bannerUrl || '');
+      setSelectedGenres(initialEvent.genres || []);
+      setSelectedLanguages(initialEvent.languages || ['English']);
+      setSelectedFormats(initialEvent.formats || ['2D']);
+      setSelectedCities(initialEvent.cities || []);
+      setIsFeatured(Boolean(initialEvent.isFeatured));
+    } else {
+      setTitle('');
+      setDescription('');
+      setCategory('Movie');
+      setDurationMinutes(140);
+      setRating(8.8);
+      setPosterUrl(
+        'https://images.unsplash.com/photo-1536440136628-849c177e76a1?auto=format&fit=crop&w=600&h=900&q=80'
+      );
+      setBannerUrl('');
+      setSelectedGenres(['Action', 'Thriller']);
+      setSelectedLanguages(['Hindi', 'English']);
+      setSelectedFormats(['2D', 'IMAX 2D']);
+      setSelectedCities(['Mumbai']);
+      setIsFeatured(false);
+    }
+    setErrorMsg('');
+  }, [initialEvent, isOpen]);
+
+  if (!isOpen) return null;
+
+  function toggleArrayValue(list, setList, value) {
+    setList(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setErrorMsg('');
+    try {
+      await onSave({
+        title: title.trim(),
+        description: description.trim(),
+        category,
+        durationMinutes: Number(durationMinutes),
+        rating: Number(rating),
+        posterUrl: posterUrl.trim(),
+        bannerUrl: bannerUrl.trim() || posterUrl.trim(),
+        genres: selectedGenres,
+        languages: selectedLanguages,
+        formats: selectedFormats,
+        cities: selectedCities,
+        isFeatured,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(err.message);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <h2 className="text-lg font-bold text-bms-text">
+            {initialEvent ? 'Edit Event' : 'Create New Event'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-1 text-bms-muted hover:bg-gray-100"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="mt-3 rounded-md border border-bms-crimson/30 bg-bms-crimson/10 px-3 py-2 text-xs font-medium text-bms-crimson">
+            {errorMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">Title</label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Pushpa 2: The Rule"
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-bms-crimson focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              >
+                {['Movie', 'Concert', 'Comedy', 'Sports'].map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-bms-muted">Duration (min)</label>
+                <input
+                  type="number"
+                  min={15}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-bms-muted">Rating (0–10)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={10}
+                  value={rating}
+                  onChange={(e) => setRating(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">Poster URL (2:3 ratio)</label>
+              <input
+                type="url"
+                required
+                value={posterUrl}
+                onChange={(e) => setPosterUrl(e.target.value)}
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">Banner URL (optional)</label>
+              <input
+                type="url"
+                value={bannerUrl}
+                onChange={(e) => setBannerUrl(e.target.value)}
+                placeholder="Wide backdrop image URL"
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">Synopsis</label>
+              <textarea
+                required
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-bms-crimson focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Chip Groups */}
+          <div>
+            <label className="block text-xs font-medium text-bms-muted">Genres</label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {GENRES.map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => toggleArrayValue(selectedGenres, setSelectedGenres, g)}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                    selectedGenres.includes(g)
+                      ? 'border-bms-crimson bg-bms-crimson text-white'
+                      : 'border-gray-300 text-bms-muted hover:border-gray-400'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-bms-muted">Languages</label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {LANGUAGES.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => toggleArrayValue(selectedLanguages, setSelectedLanguages, lang)}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                    selectedLanguages.includes(lang)
+                      ? 'border-bms-slate bg-bms-slate text-white'
+                      : 'border-gray-300 text-bms-muted hover:border-gray-400'
+                  }`}
+                >
+                  {lang}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">Formats</label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {FORMATS.map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => toggleArrayValue(selectedFormats, setSelectedFormats, fmt)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                      selectedFormats.includes(fmt)
+                        ? 'border-bms-green bg-bms-green text-white'
+                        : 'border-gray-300 text-bms-muted hover:border-gray-400'
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">Active Cities</label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {CITIES.map((city) => (
+                  <button
+                    key={city}
+                    type="button"
+                    onClick={() => toggleArrayValue(selectedCities, setSelectedCities, city)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                      selectedCities.includes(city)
+                        ? 'border-bms-crimson bg-bms-crimson/10 font-medium text-bms-crimson'
+                        : 'border-gray-300 text-bms-muted hover:border-gray-400'
+                    }`}
+                  >
+                    {city}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-bms-text">
+            <input
+              type="checkbox"
+              checked={isFeatured}
+              onChange={(e) => setIsFeatured(e.target.checked)}
+              className="rounded border-gray-300 text-bms-crimson focus:ring-bms-crimson"
+            />
+            Feature in Home Hero Carousel
+          </label>
+
+          <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-bms-text hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="rounded-md bg-bms-crimson px-5 py-2 text-sm font-semibold text-white hover:bg-bms-crimson-hover disabled:opacity-60"
+            >
+              {isSubmitting ? 'Saving...' : initialEvent ? 'Update Event' : 'Publish Event'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Show } from '../features/events/show.model.js';
 import { emitSeatUnlocked } from '../features/bookings/bookings.socket.js';
+import { syncMissedBookingsForExpiredHalftime } from '../features/bookings/entryWindow.js';
 
 const CLEANUP_INTERVAL_MS = 30_000;
 
@@ -58,6 +59,9 @@ export function startLockCleanupJob(io) {
   const timer = setInterval(() => {
     releaseExpiredSeatLocks(io).catch((err) => {
       console.error('[LockCleanup] Sweep failed:', err.message);
+    });
+    syncMissedBookingsForExpiredHalftime().catch((err) => {
+      console.error('[MissedShowSync] Sweep failed:', err.message);
     });
   }, CLEANUP_INTERVAL_MS);
 

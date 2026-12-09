@@ -18,7 +18,8 @@ export function SeatSelectionPage() {
   const { showId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isAuthenticated, isAdmin, openAuthModal } = useAuth();
+  const { user, isAuthenticated, isAdmin, isStaff, openAuthModal } = useAuth();
+  const isReadOnlyRole = isAdmin || isStaff;
   const { showToast } = useToast();
 
   const [selectedSeatIds, setSelectedSeatIds] = useState([]);
@@ -80,8 +81,8 @@ export function SeatSelectionPage() {
   });
 
   function handleToggleSeat(seat) {
-    if (isAdmin) {
-      showToast('Admin accounts are in view-only control mode and cannot book seats.', 'info');
+    if (isReadOnlyRole) {
+      showToast('Admin and Staff accounts are in view-only mode and cannot book seats.', 'info');
       return;
     }
     setSelectedSeatIds((prev) => {
@@ -179,20 +180,22 @@ export function SeatSelectionPage() {
 
       {/* Seat Map Workspace */}
       <div className="mx-auto max-w-6xl px-4 py-8">
-        {isAdmin && (
+        {isReadOnlyRole && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bms-slate/20 bg-white px-5 py-3 text-xs shadow-sm">
             <div className="flex items-center gap-2 text-bms-slate">
               <ShieldCheck className="h-4 w-4 text-bms-crimson" />
               <span>
-                <strong>Admin Control Mode (Read-Only):</strong> You can monitor live booked and
-                locked seats here. Ticket booking is disabled for Admin accounts.
+                <strong>
+                  {isAdmin ? 'Admin Control Mode' : 'Staff Gate View'} (Read-Only):
+                </strong>{' '}
+                You can monitor live booked and locked seats here. Ticket booking is disabled.
               </span>
             </div>
             <Link
-              to="/admin"
+              to={isAdmin ? '/admin' : '/staff'}
               className="rounded bg-bms-slate px-3 py-1.5 font-semibold text-white hover:bg-bms-slate-dark"
             >
-              Open Admin Studio
+              {isAdmin ? 'Open Admin Studio' : 'Open Gate Scanner'}
             </Link>
           </div>
         )}
@@ -202,7 +205,7 @@ export function SeatSelectionPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-8">
           <SeatGrid
             seats={show.seats}
-            selectedSeatIds={isAdmin ? [] : selectedSeatIds}
+            selectedSeatIds={isReadOnlyRole ? [] : selectedSeatIds}
             currentUserId={user?.id}
             onToggleSeat={handleToggleSeat}
           />
@@ -214,7 +217,7 @@ export function SeatSelectionPage() {
       </div>
 
       {/* Sticky Bottom Checkout Bar */}
-      {!isAdmin && selectedSeats.length > 0 && (
+      {!isReadOnlyRole && selectedSeats.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white shadow-[0_-4px_20px_rgba(0,0,0,0.08)]">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5">
             <div>

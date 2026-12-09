@@ -61,4 +61,39 @@ export const adminApi = {
     const { data } = await apiClient.post('/admin/cache/purge');
     return data;
   },
+
+  async getStaffList(venueId) {
+    const { data } = await apiClient.get('/admin/staff', {
+      params: venueId && venueId !== 'all' ? { venueId } : {},
+    });
+    return data.staff || [];
+  },
+
+  async createStaff(payload) {
+    const { data } = await apiClient.post('/admin/staff', payload);
+    return data.staff;
+  },
+
+  async updateStaff(staffId, payload) {
+    const { data } = await apiClient.patch(`/admin/staff/${staffId}`, payload);
+    return data.staff;
+  },
+
+  async resetStaffPassword(staffId, password) {
+    const { data } = await apiClient.patch(`/admin/staff/${staffId}/password`, { password });
+    return data;
+  },
+
+  async updateStaffStatus(staffId, isActive) {
+    const { data } = await apiClient.patch(`/admin/staff/${staffId}/status`, { isActive });
+    return data.staff;
+  },
+
+  async getStaffDailyScanReport(date, venueId) {
+    const params = {};
+    if (date) params.date = date;
+    if (venueId && venueId !== 'all') params.venueId = venueId;
+    const { data } = await apiClient.get('/admin/staff-scans', { params });
+    return data;
+  },
 };

@@ -131,6 +131,23 @@ export function BookingsTable({ bookings, selectedMonth }) {
                       >
                         {badgeLabel}
                       </span>
+                      {booking.paymentStatus === 'paid' && (
+                        <div className="mt-1">
+                          {booking.entryStatus === 'checked_in' ? (
+                            <span className="inline-block rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                              Checked In
+                            </span>
+                          ) : booking.entryStatus === 'missed' ? (
+                            <span className="inline-block rounded bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-800">
+                              Missed Show
+                            </span>
+                          ) : (
+                            <span className="inline-block rounded bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-bms-muted">
+                              Awaiting Entry
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );

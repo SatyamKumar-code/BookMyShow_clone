@@ -109,6 +109,30 @@ const bookingSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    entryStatus: {
+      type: String,
+      enum: ['pending', 'checked_in', 'missed'],
+      default: 'pending',
+      index: true,
+    },
+    scannedAt: {
+      type: Date,
+      default: null,
+    },
+    scannedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    scannedGateLabel: {
+      type: String,
+      default: '',
+    },
+    scannedVenueName: {
+      type: String,
+      default: '',
+    },
   },
   {
     timestamps: true,

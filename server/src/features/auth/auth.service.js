@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/errorHandler.js';
+import '../events/venue.model.js';
 import { User } from './auth.model.js';
 
 export const AUTH_COOKIE_NAME = 'bms_token';
@@ -32,7 +33,10 @@ export function getAuthCookieOptions() {
   };
 }
 
-export async function registerUser({ name, email, password, preferredCity, adminCode }) {
+export async function registerUser({ name, email, password, preferredCity, adminCode, role: requestedRole }) {
+  if (requestedRole === 'staff') {
+    throw new AppError('Staff accounts can only be created by an Administrator.', 403);
+  }
   if (!name || !email || !password) {
     throw new AppError('Name, email, and password are required', 400);
   }
@@ -71,7 +75,9 @@ export async function loginUser({ email, password }) {
     throw new AppError('Email and password are required', 400);
   }
 
-  const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+passwordHash');
+  const user = await User.findOne({ email: email.trim().toLowerCase() })
+    .select('+passwordHash')
+    .populate('assignedVenueId', 'name city screenName address');
   if (!user) {
     throw new AppError('Invalid email or password', 401);
   }
@@ -80,13 +86,19 @@ export async function loginUser({ email, password }) {
   if (!isValid) {
     throw new AppError('Invalid email or password', 401);
   }
+  if (user.isActive === false) {
+    throw new AppError('Your account has been deactivated by an administrator.', 403);
+  }
 
   const token = signAuthToken(user);
   return { user: user.toSafeObject(), token };
 }
 
 export async function getUserById(userId) {
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).populate(
+    'assignedVenueId',
+    'name city screenName address'
+  );
   if (!user) {
     throw new AppError('User account not found', 404);
   }

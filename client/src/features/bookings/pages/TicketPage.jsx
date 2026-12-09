@@ -57,6 +57,8 @@ export function TicketPage() {
 
   const isCancelled = booking.paymentStatus === 'refunded';
   const isPastShow = booking.lifecycleStatus === 'past';
+  const isCheckedIn = booking.entryStatus === 'checked_in';
+  const isMissedShow = booking.entryStatus === 'missed';
 
   return (
     <div className="mx-auto max-w-md px-4 py-10">
@@ -64,6 +66,16 @@ export function TicketPage() {
         <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-crimson">
           <Ban className="h-5 w-5" />
           Ticket Cancelled &amp; Refunded
+        </div>
+      ) : isCheckedIn ? (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-emerald-700">
+          <CheckCircle2 className="h-5 w-5" />
+          Checked In — Entry Verified
+        </div>
+      ) : isMissedShow ? (
+        <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-orange-700">
+          <Clock className="h-5 w-5" />
+          Missed Show (Entry Closed After Half-Time)
         </div>
       ) : isPastShow ? (
         <div className="mb-4 flex items-center justify-center gap-2 text-sm font-bold text-bms-muted">
@@ -175,9 +187,13 @@ export function TicketPage() {
               {booking.bookingCode}
             </p>
             <p className="mt-1 text-xs text-bms-muted">
-              {isPastShow
-                ? 'This showtime has already concluded.'
-                : 'Show this QR code at the venue entrance for contactless entry.'}
+              {isCheckedIn
+                ? 'This ticket has already been scanned and checked in at the gate.'
+                : isMissedShow
+                  ? 'Show half-time has passed without gate check-in. Entry is closed (Missed Show).'
+                  : isPastShow
+                    ? 'This showtime has already concluded.'
+                    : 'Show this QR code at the venue entrance (opens 30 mins before showtime).'}
             </p>
           </div>
         )}

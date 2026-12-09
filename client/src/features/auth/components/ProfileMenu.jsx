@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, LayoutDashboard, LogOut, Ticket, User as UserIcon } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, LogOut, QrCode, Ticket } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export function ProfileMenu() {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, isStaff, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -46,11 +46,16 @@ export function ProfileMenu() {
                   Admin
                 </span>
               )}
+              {isStaff && (
+                <span className="rounded bg-bms-green/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-bms-green">
+                  Staff
+                </span>
+              )}
             </div>
             <p className="truncate text-xs text-bms-muted">{user.email}</p>
           </div>
 
-          {!isAdmin && (
+          {!isAdmin && !isStaff && (
             <Link
               to="/bookings"
               onClick={() => setOpen(false)}
@@ -58,6 +63,17 @@ export function ProfileMenu() {
             >
               <Ticket className="h-4 w-4 text-bms-muted" />
               My Bookings
+            </Link>
+          )}
+
+          {isStaff && (
+            <Link
+              to="/staff"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 px-4 py-2 text-sm font-medium text-bms-green hover:bg-gray-50"
+            >
+              <QrCode className="h-4 w-4" />
+              Gate Scanner
             </Link>
           )}
 

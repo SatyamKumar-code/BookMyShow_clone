@@ -10,6 +10,8 @@ import { EventFormModal } from '../components/EventFormModal.jsx';
 import { RevenueStats } from '../components/RevenueStats.jsx';
 import { SeatLayoutBuilder } from '../components/SeatLayoutBuilder.jsx';
 import { ShowSeatInspectorModal } from '../components/ShowSeatInspectorModal.jsx';
+import { StaffManagementPanel } from '../components/StaffManagementPanel.jsx';
+import { QrTicketScanner } from '../../staff/components/QrTicketScanner.jsx';
 
 export function AdminDashboardPage() {
   const queryClient = useQueryClient();
@@ -181,6 +183,8 @@ export function AdminDashboardPage() {
             { id: 'events', label: `Events & Shows (${events.length})` },
             { id: 'venues', label: `Venues & Seat Grids (${venues.length})` },
             { id: 'bookings', label: 'Live Bookings & Revenue' },
+            { id: 'staff', label: 'Staff & Daily Scans' },
+            { id: 'scanner', label: 'Gate QR Scanner' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -443,6 +447,17 @@ export function AdminDashboardPage() {
           <BookingsTable
             bookings={analyticsQuery.data?.bookings || []}
             selectedMonth={selectedMonth}
+          />
+        )}
+
+        {activeTab === 'staff' && <StaffManagementPanel />}
+
+        {activeTab === 'scanner' && (
+          <QrTicketScanner
+            onScanComplete={() => {
+              queryClient.invalidateQueries({ queryKey: ['admin', 'staff-scans'] });
+              queryClient.invalidateQueries({ queryKey: queryKeys.adminBookings });
+            }}
           />
         )}
       </div>

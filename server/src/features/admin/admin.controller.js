@@ -1,15 +1,21 @@
 import {
   createEvent,
+  createStaffAccount,
   createVenue,
   deleteEvent,
   getAdminShowSeatInspector,
   getBookingsAndAnalytics,
+  getStaffDailyScanReport,
   invalidateEventsCache,
   listAdminEvents,
   listAdminShows,
+  listStaffAccounts,
   listVenues,
+  resetStaffPassword,
   scheduleShow,
   updateEvent,
+  updateStaffAccount,
+  updateStaffAccountStatus,
 } from './admin.service.js';
 
 export async function getEvents(_req, res, next) {
@@ -110,6 +116,78 @@ export async function purgeCache(_req, res, next) {
       clearedKeys,
       message: `Cleared ${clearedKeys} cached event key(s)`,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getStaffList(req, res, next) {
+  try {
+    const staff = await listStaffAccounts({ venueId: req.query.venueId });
+    res.status(200).json({ success: true, staff });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postCreateStaff(req, res, next) {
+  try {
+    const staff = await createStaffAccount({
+      name: req.body.name,
+      email: req.body.email,
+      password: req.body.password,
+      assignedVenueId: req.body.assignedVenueId,
+      gateLabel: req.body.gateLabel,
+      createdByAdminId: req.user.id,
+    });
+    res.status(201).json({ success: true, staff });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchStaff(req, res, next) {
+  try {
+    const staff = await updateStaffAccount(req.params.id, {
+      name: req.body.name,
+      assignedVenueId: req.body.assignedVenueId,
+      gateLabel: req.body.gateLabel,
+      isActive: req.body.isActive,
+    });
+    res.status(200).json({ success: true, staff });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchStaffPassword(req, res, next) {
+  try {
+    const result = await resetStaffPassword(req.params.id, req.body.password);
+    res.status(200).json({
+      success: true,
+      message: `Password reset for ${result.name}`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchStaffStatus(req, res, next) {
+  try {
+    const staff = await updateStaffAccountStatus(req.params.id, req.body.isActive);
+    res.status(200).json({ success: true, staff });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getStaffScans(req, res, next) {
+  try {
+    const report = await getStaffDailyScanReport({
+      date: req.query.date,
+      venueId: req.query.venueId,
+    });
+    res.status(200).json({ success: true, ...report });
   } catch (err) {
     next(err);
   }

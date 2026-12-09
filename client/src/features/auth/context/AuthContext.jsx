@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { CITIES } from '../../../shared/utils/constants.js';
@@ -10,6 +11,7 @@ const CITY_STORAGE_KEY = 'bms_selected_city';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -47,6 +49,11 @@ export function AuthProvider({ children }) {
       queryClient.setQueryData(queryKeys.me, loggedInUser);
       setIsAuthModalOpen(false);
       showToast(`Welcome back, ${loggedInUser.name}!`, 'success');
+      if (loggedInUser.role === 'admin') {
+        navigate('/admin', { replace: true });
+      } else if (loggedInUser.role === 'staff') {
+        navigate('/staff', { replace: true });
+      }
     },
   });
 
@@ -56,6 +63,9 @@ export function AuthProvider({ children }) {
       queryClient.setQueryData(queryKeys.me, createdUser);
       setIsAuthModalOpen(false);
       showToast(`Account created! Welcome, ${createdUser.name}.`, 'success');
+      if (createdUser.role === 'admin') {
+        navigate('/admin', { replace: true });
+      }
     },
   });
 
@@ -65,6 +75,7 @@ export function AuthProvider({ children }) {
       queryClient.setQueryData(queryKeys.me, null);
       queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
       showToast('Signed out successfully', 'info');
+      navigate('/', { replace: true });
     },
   });
 
@@ -90,6 +101,7 @@ export function AuthProvider({ children }) {
         user: user || null,
         isAuthenticated: Boolean(user),
         isAdmin: user?.role === 'admin',
+        isStaff: user?.role === 'staff',
         isAuthLoading,
         selectedCity,
         changeCity,

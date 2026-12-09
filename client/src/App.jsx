@@ -4,7 +4,11 @@ import { AuthProvider } from './features/auth/context/AuthContext.jsx';
 import { Navbar } from './shared/components/Navbar.jsx';
 import { Footer } from './shared/components/Footer.jsx';
 import { AuthModal } from './features/auth/components/AuthModal.jsx';
-import { ProtectedRoute } from './shared/components/ProtectedRoute.jsx';
+import {
+  CustomerRoute,
+  ProtectedRoute,
+  RoleHomeRedirect,
+} from './shared/components/ProtectedRoute.jsx';
 import { AdminDashboardPage } from './features/admin/pages/AdminDashboardPage.jsx';
 import { HomePage } from './features/events/pages/HomePage.jsx';
 import { EventDetailsPage } from './features/events/pages/EventDetailsPage.jsx';
@@ -12,6 +16,7 @@ import { SeatSelectionPage } from './features/bookings/pages/SeatSelectionPage.j
 import { CheckoutPage } from './features/bookings/pages/CheckoutPage.jsx';
 import { TicketPage } from './features/bookings/pages/TicketPage.jsx';
 import { MyBookingsPage } from './features/bookings/pages/MyBookingsPage.jsx';
+import { StaffDashboardPage } from './features/staff/pages/StaffDashboardPage.jsx';
 
 export default function App() {
   return (
@@ -21,22 +26,36 @@ export default function App() {
           <Navbar />
           <main className="flex-1">
             <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/events/:id" element={<EventDetailsPage />} />
-              <Route path="/shows/:showId/seats" element={<SeatSelectionPage />} />
+              {/* Customer / Guest Routes (Blocked for Admin & Staff) */}
+              <Route
+                path="/"
+                element={
+                  <CustomerRoute>
+                    <HomePage />
+                  </CustomerRoute>
+                }
+              />
+              <Route
+                path="/events/:id"
+                element={
+                  <CustomerRoute>
+                    <EventDetailsPage />
+                  </CustomerRoute>
+                }
+              />
+              <Route
+                path="/shows/:showId/seats"
+                element={
+                  <CustomerRoute>
+                    <SeatSelectionPage />
+                  </CustomerRoute>
+                }
+              />
               <Route
                 path="/checkout"
                 element={
                   <ProtectedRoute requiredRole="user">
                     <CheckoutPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/tickets/:bookingCode"
-                element={
-                  <ProtectedRoute>
-                    <TicketPage />
                   </ProtectedRoute>
                 }
               />
@@ -48,6 +67,28 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
+
+              {/* Ticket Detail (Customer owner or Admin inspection) */}
+              <Route
+                path="/tickets/:bookingCode"
+                element={
+                  <ProtectedRoute allowedRoles={['user', 'admin']}>
+                    <TicketPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Gate Staff Only Route */}
+              <Route
+                path="/staff"
+                element={
+                  <ProtectedRoute allowedRoles={['staff']}>
+                    <StaffDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Admin Only Route */}
               <Route
                 path="/admin"
                 element={
@@ -56,6 +97,9 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
+
+              {/* Fallback */}
+              <Route path="*" element={<RoleHomeRedirect />} />
             </Routes>
           </main>
           <Footer />

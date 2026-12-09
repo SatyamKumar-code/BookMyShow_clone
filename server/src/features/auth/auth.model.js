@@ -25,8 +25,28 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['user', 'admin'],
+      enum: ['user', 'admin', 'staff'],
       default: 'user',
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    assignedVenueId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Venue',
+      default: null,
+      index: true,
+    },
+    gateLabel: {
+      type: String,
+      trim: true,
+      default: 'Main Gate',
     },
     preferredCity: {
       type: String,
@@ -53,11 +73,34 @@ userSchema.methods.comparePassword = function comparePassword(candidatePassword)
 };
 
 userSchema.methods.toSafeObject = function toSafeObject() {
+  const isPopulatedVenue = Boolean(
+    this.assignedVenueId && this.assignedVenueId._id && this.assignedVenueId.name
+  );
+  const assignedVenueId = isPopulatedVenue
+    ? this.assignedVenueId._id.toString()
+    : this.assignedVenueId
+      ? this.assignedVenueId.toString()
+      : null;
+
+  const assignedVenue = isPopulatedVenue
+    ? {
+        id: this.assignedVenueId._id.toString(),
+        name: this.assignedVenueId.name,
+        city: this.assignedVenueId.city,
+        screenName: this.assignedVenueId.screenName,
+        address: this.assignedVenueId.address || '',
+      }
+    : null;
+
   return {
     id: this._id.toString(),
     name: this.name,
     email: this.email,
     role: this.role,
+    isActive: this.isActive !== false,
+    assignedVenueId,
+    assignedVenue,
+    gateLabel: this.gateLabel || 'Main Gate',
     preferredCity: this.preferredCity,
     createdAt: this.createdAt,
   };

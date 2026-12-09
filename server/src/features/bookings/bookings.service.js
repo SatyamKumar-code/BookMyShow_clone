@@ -8,6 +8,10 @@ import { AppError } from '../../middlewares/errorHandler.js';
 import { Show } from '../events/show.model.js';
 import { Booking } from './booking.model.js';
 import { emitSeatBooked, emitSeatLocked, emitSeatUnlocked } from './bookings.socket.js';
+import {
+  resolveEffectiveEntryStatus,
+  syncMissedBookingsForExpiredHalftime,
+} from './entryWindow.js';
 
 const LOCK_TTL_SECONDS = 300;
 const LOCK_TTL_MS = LOCK_TTL_SECONDS * 1000;
@@ -41,14 +45,20 @@ function enrichBookingLifecycle(booking, { isAdmin = false } = {}) {
     lifecycleStatus = 'past';
   }
 
+  const effectiveEntryStatus = resolveEffectiveEntryStatus(booking, now);
+
+  const canCancel =
+    !isAdmin &&
+    booking.paymentStatus === 'paid' &&
+    lifecycleStatus === 'upcoming' &&
+    effectiveEntryStatus === 'pending';
+
   return {
     ...booking,
+    entryStatus: effectiveEntryStatus,
     lifecycleStatus,
-    canCancel: !isAdmin && booking.paymentStatus === 'paid' && lifecycleStatus === 'upcoming',
-    refundPreview:
-      !isAdmin && booking.paymentStatus === 'paid' && lifecycleStatus === 'upcoming'
-        ? calculateCancellationBreakdown(booking)
-        : null,
+    canCancel,
+    refundPreview: canCancel ? calculateCancellationBreakdown(booking) : null,
   };
 }
 
@@ -525,6 +535,9 @@ export async function cancelBooking({ bookingCode, reason = '', userId, io }) {
   if (booking.paymentStatus !== 'paid') {
     throw new AppError('Only confirmed paid bookings can be cancelled', 400);
   }
+  if (booking.entryStatus === 'checked_in') {
+    throw new AppError('Ticket has already been scanned for venue entry and cannot be cancelled.', 400);
+  }
 
   const now = new Date();
   if (!booking.showId?.startTime || new Date(booking.showId.startTime) <= now) {
@@ -605,17 +618,19 @@ export async function cancelBooking({ bookingCode, reason = '', userId, io }) {
 }
 
 export async function getMyBookings(userId) {
+  await syncMissedBookingsForExpiredHalftime();
+
   const bookings = await Booking.find({
     userId,
     paymentStatus: { $in: ['paid', 'refunded'] },
   })
-    .populate('eventId', 'title posterUrl category')
+    .populate('eventId', 'title posterUrl category durationMinutes')
     .populate('venueId', 'name city screenName')
     .populate('showId', 'startTime format language')
     .sort({ createdAt: -1 })
     .lean();
 
-  return bookings.map(enrichBookingLifecycle);
+  return bookings.map((b) => enrichBookingLifecycle(b));
 }
 
 export async function getBookingByCode(bookingCode, user) {

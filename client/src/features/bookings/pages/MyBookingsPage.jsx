@@ -146,6 +146,14 @@ export function MyBookingsPage() {
                       <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase text-bms-crimson">
                         Refunded
                       </span>
+                    ) : booking.entryStatus === 'checked_in' ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                        Checked In · Attended
+                      </span>
+                    ) : booking.entryStatus === 'missed' ? (
+                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-800">
+                        Missed Show
+                      </span>
                     ) : isPast ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold uppercase text-bms-muted">
                         <Clock className="h-3 w-3" /> Show Completed

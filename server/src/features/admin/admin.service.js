@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { Booking } from '../bookings/booking.model.js';
+import {
+  resolveEffectiveEntryStatus,
+  syncMissedBookingsForExpiredHalftime,
+} from '../bookings/entryWindow.js';
+import { User } from '../auth/auth.model.js';
 import { Event } from '../events/event.model.js';
 import { generateSeatsFromLayout, Show } from '../events/show.model.js';
 import { Venue } from '../events/venue.model.js';
@@ -418,6 +423,7 @@ export function computeMonthlyBookingAnalytics(monthBookings, now = new Date()) 
 
     return {
       ...booking,
+      entryStatus: resolveEffectiveEntryStatus(booking, now),
       adminLifecycleStatus,
     };
   });
@@ -441,13 +447,15 @@ export async function getBookingsAndAnalytics({ month } = {}) {
   const now = new Date();
   const { start, end, label } = resolveMonthRange(month);
 
+  await syncMissedBookingsForExpiredHalftime(now);
+
   const [monthBookings, allTimePaidAgg, shows] = await Promise.all([
     Booking.find({
       createdAt: { $gte: start, $lt: end },
       paymentStatus: { $in: ['paid', 'refunded', 'pending'] },
     })
       .populate('userId', 'name email')
-      .populate('eventId', 'title category')
+      .populate('eventId', 'title category durationMinutes')
       .populate('venueId', 'name city screenName')
       .populate('showId', 'startTime format language')
       .sort({ createdAt: -1 })
@@ -499,5 +507,259 @@ export async function getBookingsAndAnalytics({ month } = {}) {
       monthly,
     },
     bookings: enrichedBookings,
+  };
+}
+
+/**
+ * Admin-only: Create a new gate Staff account bound to a specific Venue/Mall/Theater.
+ */
+export async function createStaffAccount({
+  name,
+  email,
+  password,
+  assignedVenueId,
+  gateLabel,
+  createdByAdminId,
+}) {
+  if (!name || !email || !password) {
+    throw new AppError('Name, email, and password are required', 400);
+  }
+  if (password.length < 6) {
+    throw new AppError('Staff password must be at least 6 characters long', 400);
+  }
+  if (!assignedVenueId) {
+    throw new AppError('Please assign a Venue / Theater location for this Staff member', 400);
+  }
+
+  const venue = await Venue.findById(assignedVenueId).lean();
+  if (!venue) {
+    throw new AppError('Assigned venue not found', 404);
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await User.findOne({ email: normalizedEmail });
+  if (existing) {
+    throw new AppError('An account with this email already exists', 409);
+  }
+
+  const staff = await User.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    passwordHash: password,
+    role: 'staff',
+    isActive: true,
+    assignedVenueId: venue._id,
+    gateLabel: gateLabel?.trim() || 'Main Gate',
+    preferredCity: venue.city,
+    createdBy: createdByAdminId,
+  });
+
+  await staff.populate('assignedVenueId', 'name city screenName address');
+  return staff.toSafeObject();
+}
+
+export async function listStaffAccounts({ venueId } = {}) {
+  const filter = { role: 'staff' };
+  if (venueId && venueId !== 'all') {
+    filter.assignedVenueId = venueId;
+  }
+
+  const staffMembers = await User.find(filter)
+    .populate('assignedVenueId', 'name city screenName address')
+    .sort({ createdAt: -1 });
+  return staffMembers.map((s) => s.toSafeObject());
+}
+
+export async function updateStaffAccount(staffId, { name, assignedVenueId, gateLabel, isActive }) {
+  const updates = {};
+
+  if (name !== undefined && name.trim()) {
+    updates.name = name.trim();
+  }
+  if (gateLabel !== undefined) {
+    updates.gateLabel = gateLabel.trim() || 'Main Gate';
+  }
+  if (isActive !== undefined) {
+    updates.isActive = Boolean(isActive);
+  }
+  if (assignedVenueId) {
+    const venue = await Venue.findById(assignedVenueId).lean();
+    if (!venue) {
+      throw new AppError('Target venue not found', 404);
+    }
+    updates.assignedVenueId = venue._id;
+    updates.preferredCity = venue.city;
+  }
+
+  const staff = await User.findOneAndUpdate(
+    { _id: staffId, role: 'staff' },
+    updates,
+    { new: true, runValidators: true }
+  ).populate('assignedVenueId', 'name city screenName address');
+
+  if (!staff) {
+    throw new AppError('Staff account not found', 404);
+  }
+
+  return staff.toSafeObject();
+}
+
+export async function resetStaffPassword(staffId, newPassword) {
+  if (!newPassword || newPassword.length < 6) {
+    throw new AppError('New password must be at least 6 characters long', 400);
+  }
+
+  const staff = await User.findOne({ _id: staffId, role: 'staff' }).select('+passwordHash');
+  if (!staff) {
+    throw new AppError('Staff account not found', 404);
+  }
+
+  staff.passwordHash = newPassword;
+  await staff.save();
+  return { id: staff._id.toString(), name: staff.name };
+}
+
+export async function updateStaffAccountStatus(staffId, isActive) {
+  return updateStaffAccount(staffId, { isActive });
+}
+
+/**
+ * Admin daily scan report showing how many tickets each Staff/Admin scanned on a given date.
+ */
+export async function getStaffDailyScanReport({ date, venueId } = {}) {
+  const now = new Date();
+  await syncMissedBookingsForExpiredHalftime(now);
+
+  let year = now.getFullYear();
+  let month = now.getMonth();
+  let day = now.getDate();
+
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const [y, m, d] = date.split('-').map(Number);
+    if (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      year = y;
+      month = m - 1;
+      day = d;
+    }
+  }
+
+  const start = new Date(year, month, day, 0, 0, 0, 0);
+  const end = new Date(year, month, day + 1, 0, 0, 0, 0);
+  const label = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const hasVenueFilter = Boolean(venueId && venueId !== 'all');
+
+  const scannerFilter = hasVenueFilter
+    ? {
+        $or: [
+          { role: 'staff', assignedVenueId: venueId },
+          { role: 'admin' },
+        ],
+      }
+    : { role: { $in: ['staff', 'admin'] } };
+
+  const scanBookingFilter = {
+    entryStatus: 'checked_in',
+    scannedAt: { $gte: start, $lt: end },
+    ...(hasVenueFilter ? { venueId } : {}),
+  };
+
+  const dayShowFilter = {
+    startTime: { $gte: start, $lt: end },
+    ...(hasVenueFilter ? { venueId } : {}),
+  };
+
+  const [scanners, dayScannedBookings, dayShows] = await Promise.all([
+    User.find(scannerFilter)
+      .populate('assignedVenueId', 'name city screenName')
+      .sort({ role: -1, name: 1 })
+      .lean(),
+    Booking.find(scanBookingFilter)
+      .populate('userId', 'name')
+      .populate('eventId', 'title')
+      .populate('venueId', 'name city screenName')
+      .populate('scannedBy', 'name email role')
+      .sort({ scannedAt: -1 })
+      .lean(),
+    Show.find(dayShowFilter, { _id: 1 }).lean(),
+  ]);
+
+  const dayShowIds = dayShows.map((s) => s._id);
+  const missedBookingsForDay = dayShowIds.length
+    ? await Booking.find({
+        showId: { $in: dayShowIds },
+        paymentStatus: 'paid',
+        entryStatus: 'missed',
+      })
+        .select('seats')
+        .lean()
+    : [];
+
+  const totalMissedTickets = missedBookingsForDay.reduce(
+    (sum, b) => sum + (b.seats?.length || 0),
+    0
+  );
+
+  const scannerMap = new Map();
+  for (const u of scanners) {
+    const uid = u._id.toString();
+    scannerMap.set(uid, {
+      userId: uid,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      isActive: u.isActive !== false,
+      gateLabel: u.gateLabel || 'Main Gate',
+      assignedVenue: u.assignedVenueId?._id
+        ? {
+            id: u.assignedVenueId._id.toString(),
+            name: u.assignedVenueId.name,
+            city: u.assignedVenueId.city,
+            screenName: u.assignedVenueId.screenName,
+          }
+        : null,
+      bookingsScanned: 0,
+      ticketsCheckedIn: 0,
+      lastScannedAt: null,
+    });
+  }
+
+  let totalCheckedInTickets = 0;
+  for (const b of dayScannedBookings) {
+    const seatsCount = b.seats?.length || 0;
+    totalCheckedInTickets += seatsCount;
+
+    const scannerId = b.scannedBy?._id?.toString();
+    if (scannerId && scannerMap.has(scannerId)) {
+      const entry = scannerMap.get(scannerId);
+      entry.bookingsScanned += 1;
+      entry.ticketsCheckedIn += seatsCount;
+      if (!entry.lastScannedAt || new Date(b.scannedAt) > new Date(entry.lastScannedAt)) {
+        entry.lastScannedAt = b.scannedAt;
+      }
+    }
+  }
+
+  return {
+    date: label,
+    summary: {
+      totalScans: dayScannedBookings.length,
+      totalCheckedInTickets,
+      totalMissedBookings: missedBookingsForDay.length,
+      totalMissedTickets,
+    },
+    staffStats: Array.from(scannerMap.values()).sort(
+      (a, b) => b.ticketsCheckedIn - a.ticketsCheckedIn
+    ),
+    recentScans: dayScannedBookings.slice(0, 50).map((b) => ({
+      bookingCode: b.bookingCode,
+      customerName: b.userId?.name || 'Customer',
+      eventTitle: b.eventId?.title || 'Event',
+      venueName: b.scannedVenueName || b.venueId?.name || '',
+      gateLabel: b.scannedGateLabel || '',
+      seats: (b.seats || []).map((s) => s.seatId),
+      scannedAt: b.scannedAt,
+      scannedByName: b.scannedBy?.name || 'Staff',
+      scannedByRole: b.scannedBy?.role || 'staff',
+    })),
   };
 }

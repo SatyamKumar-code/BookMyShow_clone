@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 10 Complete — All Phases (0–10) Finished!
+**Current Status:** Phase 17 Complete — All Phases (0–17) Finished!
 
 ---
 
@@ -69,3 +69,48 @@
 ## Phase 10: Regression Verification & Docs Sync
 - [x] Run syntax, route, and Vite production build checks ensuring no Phase 0–6 regressions
 - [x] Sync `docs/ARCHITECTURE.md` and mark `docs/PROGRESS.md` complete
+
+---
+
+## Staff & QR Entry Scanner Roadmap (`docs/STAFF_SCANNER_AND_ENTRY.md`)
+
+## Phase 11: Staff Role, Staff Management & Missed-Show Tracking (Backend)
+- [x] Extend `User` schema (`role: ['user', 'admin', 'staff']`, `isActive`, `createdBy`) and guard `verifyJWT` / `login` for deactivated accounts
+- [x] Extend `Booking` schema (`entryStatus: ['pending', 'checked_in', 'missed']`, `scannedAt`, `scannedBy`)
+- [x] Block `staff` from public registration and from customer booking routes (`requireCustomerOnly`)
+- [x] Implement Admin Staff endpoints (`POST /api/admin/staff`, `GET /api/admin/staff`, `PATCH /api/admin/staff/:id/status`)
+- [x] Implement automatic & lazy Missed-Show transition (`now > startTime + duration/2`)
+
+## Phase 12: QR Scanner Validation, 7-Day Schedule & Scan Analytics API (Backend)
+- [x] Implement atomic `POST /api/staff/scan` (Staff & Admin) with duplicate-scan rejection, 30-min pre-show opening, and half-time cutoff
+- [x] Implement `GET /api/staff/my-scans` and `GET /api/staff/upcoming-7days` (7-day day-wise booked seat counts, no revenue/edit access)
+- [x] Implement `GET /api/admin/staff-scans?date=YYYY-MM-DD` (per-staff daily scan counts for Admin)
+
+## Phase 13: Staff Portal & Live QR Camera/Manual Scanner (Frontend)
+- [x] Install `html5-qrcode` in `client/` and build `QrTicketScanner.jsx` (webcam QR scan + manual `bookingCode` / JSON fallback)
+- [x] Build `StaffDashboardPage.jsx` (`/staff`) with Scanner, Personal Daily Scan Count, and Next 7 Days Booked Ticket Counts
+- [x] Update `Navbar.jsx`, `ProfileMenu.jsx`, and `ProtectedRoute.jsx` for `staff` role (`allowedRoles` support)
+
+## Phase 14: Admin Staff Oversight, Missed-Show UI Badges & Verification
+- [x] Add Staff Management, Daily Staff Scan Report, and QR Scanner tab to `AdminDashboardPage.jsx`
+- [x] Display `Checked In` and `Missed Show` badges in `MyBookingsPage.jsx`, `TicketPage.jsx`, and `BookingsTable.jsx`
+- [x] Run end-to-end syntax, logic, and Vite build verification, and sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Venue-Scoped Staff Control Roadmap (`docs/STAFF_VENUE_ACCESS_CONTROL.md`)
+
+## Phase 15: Venue-Scoped Staff Schema & Reassignment API (Backend)
+- [x] Extend `User` (`assignedVenueId`, `gateLabel`) and `Booking` (`scannedGateLabel`, `scannedVenueName`) backward-compatibly
+- [x] Populate `assignedVenue` in `toSafeObject` / `verifyJWT` / `loginUser` / `getUserById` so venue transfers take effect immediately
+- [x] Require `assignedVenueId` in `POST /api/admin/staff` and add `PATCH /api/admin/staff/:id` (edit/transfer venue, gate, status) and `PATCH /api/admin/staff/:id/password`
+
+## Phase 16: Strict Staff Venue Isolation & Wrong-Venue Guard (Backend)
+- [x] Enforce `WRONG_VENUE` guard in `POST /api/staff/scan` for `role === 'staff'` (Admins remain unrestricted across all venues) and log `scannedGateLabel` / `scannedVenueName`
+- [x] Restrict `GET /api/staff/upcoming-7days` strictly to `assignedVenueId` for Staff and include `assignedVenue` metadata
+- [x] Add optional `venueId` filtering and `assignedVenue` details to `GET /api/admin/staff` and `GET /api/admin/staff-scans`
+
+## Phase 17: Venue-Aware Staff UI, Transfer Modal & Verification (Frontend)
+- [x] Upgrade `StaffManagementPanel.jsx` with City/Venue selector on Staff create, Edit/Transfer Venue & Reset Password modal, and Venue filter on Directory & Daily Scan Report
+- [x] Upgrade `StaffDashboardPage.jsx` & `QrTicketScanner.jsx` to show assigned Venue/Gate badge and `WRONG_VENUE` rejection alert
+- [x] Run end-to-end syntax, logic, and Vite build verification, and sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`

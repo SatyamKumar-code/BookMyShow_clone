@@ -22,10 +22,10 @@ const bookingLimiter = createRateLimiter({
 });
 
 function requireCustomerOnly(req, _res, next) {
-  if (req.user?.role === 'admin') {
+  if (req.user?.role === 'admin' || req.user?.role === 'staff') {
     return next(
       new AppError(
-        'Admin accounts manage shows and cannot book or cancel customer tickets.',
+        `${req.user.role === 'admin' ? 'Admin' : 'Staff'} accounts cannot book or cancel customer tickets.`,
         403
       )
     );

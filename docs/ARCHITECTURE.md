@@ -80,8 +80,15 @@ BookMyShow/
 │                   ├── EventFormModal.jsx    # Create/Edit events & venues
 │                   ├── SeatLayoutBuilder.jsx # Configure rows, aisles, tiers, pricing
 │                   ├── ShowSeatInspectorModal.jsx # Live booked/locked/available seat grid
+│                   ├── StaffManagementPanel.jsx # Create/toggle staff & daily scan report
 │                   ├── BookingsTable.jsx     # Live bookings & lifecycle filter
 │                   └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
+│           └── staff/
+│               ├── api/staffApi.js
+│               ├── pages/
+│               │   └── StaffDashboardPage.jsx # Gate scanner, my scans, 7-day schedule
+│               └── components/
+│                   └── QrTicketScanner.jsx   # Camera + image + manual QR validation
 ├── server/                              # Node.js + Express + Socket.io API
 │   ├── Dockerfile
 │   ├── package.json
@@ -114,10 +121,15 @@ BookMyShow/
 │           │   └── events.routes.js
 │           ├── bookings/
 │           │   ├── booking.model.js     # Confirmed/Pending bookings + QR payload
+│           │   ├── entryWindow.js       # 30-min pre-show & half-time window + missed sync
 │           │   ├── bookings.controller.js
 │           │   ├── bookings.service.js  # Atomic findOneAndUpdate seat locking + Razorpay
 │           │   ├── bookings.socket.js   # Socket.io room handlers & Redis broadcasts
 │           │   └── bookings.routes.js
+│           ├── staff/
+│           │   ├── staff.controller.js
+│           │   ├── staff.service.js     # Atomic QR validation, my-scans, 7-day schedule
+│           │   └── staff.routes.js
 │           └── admin/
 │               ├── admin.controller.js
 │               ├── admin.service.js     # Event/Show CRUD, analytics, Redis invalidation
@@ -137,7 +149,11 @@ BookMyShow/
 | `name` | `String` (required, trimmed) | Full name |
 | `email` | `String` (required, unique, lowercase) | Indexed |
 | `passwordHash` | `String` (required, `select: false`) | Bcrypt hash (cost 10) |
-| `role` | `String` (`'user'` \| `'admin'`, default `'user'`) | RBAC enforcement |
+| `role` | `String` (`'user'` \| `'admin'` \| `'staff'`, default `'user'`) | RBAC enforcement |
+| `isActive` | `Boolean` (default `true`) | Admin can deactivate Staff accounts |
+| `createdBy` | `ObjectId` (ref `'User'`, default `null`) | Admin who provisioned Staff |
+| `assignedVenueId` | `ObjectId` (ref `'Venue'`, default `null`) | Assigned Mall / Theater / Venue for Gate Staff |
+| `gateLabel` | `String` (default `'Main Gate'`) | Entry gate / lobby label for Gate Staff |
 | `preferredCity` | `String` (default `'Mumbai'`) | Synced with navbar city |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
 
@@ -226,6 +242,11 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `razorpayRefundId` | `String` | Razorpay or simulated refund ID |
 | `cancelledAt` | `Date` | Cancellation timestamp |
 | `cancellationReason` | `String` | Optional user reason |
+| `entryStatus` | `String` (`'pending'` \| `'checked_in'` \| `'missed'`) | Gate scan & missed-show lifecycle |
+| `scannedAt` | `Date` | First valid QR scan timestamp |
+| `scannedBy` | `ObjectId` (ref `'User'`) | Staff/Admin who validated entry |
+| `scannedGateLabel` | `String` | Gate label captured at scan time |
+| `scannedVenueName` | `String` | Venue name captured at scan time |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
 
 ---
@@ -289,6 +310,19 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `GET` | `/api/admin/shows/:showId/seats` | Admin | Inspect live show seat grid & booked customer/booking map |
 | `POST` | `/api/admin/shows` | Admin | Schedule showtime from venue layout + invalidate event cache |
 | `GET` | `/api/admin/bookings?month=YYYY-MM` | Admin | Live bookings + monthly Realized, Cancellable, and Cancelled/Refunded analytics |
+| `GET` | `/api/admin/staff` | Admin | List Gate Staff accounts (supports `?venueId=...`) |
+| `POST` | `/api/admin/staff` | Admin | Create Gate Staff account bound to `assignedVenueId` |
+| `PATCH` | `/api/admin/staff/:id` | Admin | Edit Staff name, transfer `assignedVenueId`, update `gateLabel` & status |
+| `PATCH` | `/api/admin/staff/:id/password` | Admin | Reset Gate Staff password |
+| `PATCH` | `/api/admin/staff/:id/status` | Admin | Activate or deactivate Staff account |
+| `GET` | `/api/admin/staff-scans?date=YYYY-MM-DD` | Admin | Daily per-Staff/Admin scan report & missed-show counts (supports `?venueId=...`) |
+
+### Staff & QR Entry (`/api/staff`)
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/staff/scan` | Staff / Admin | Atomic QR validation enforcing `WRONG_VENUE` guard + `[startTime - 30m, startTime + duration/2]` |
+| `GET` | `/api/staff/my-scans?date=YYYY-MM-DD` | Staff / Admin | Personal daily scan count & verified entry log (venue-scoped for Staff) |
+| `GET` | `/api/staff/upcoming-7days` | Staff / Admin | Read-only next 7 days booked seat counts (strictly `assignedVenueId` for Staff) |
 
 ### System Health (`/api/health`)
 | Method | Endpoint | Access | Description |

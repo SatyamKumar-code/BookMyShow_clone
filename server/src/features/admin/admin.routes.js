@@ -5,7 +5,13 @@ import {
   getEvents,
   getShows,
   getShowSeatsInspector,
+  getStaffList,
+  getStaffScans,
   getVenues,
+  patchStaff,
+  patchStaffPassword,
+  patchStaffStatus,
+  postCreateStaff,
   postEvent,
   postShow,
   postVenue,
@@ -32,5 +38,12 @@ router.post('/shows', postShow);
 
 router.get('/bookings', getBookings);
 router.post('/cache/purge', purgeCache);
+
+router.get('/staff', getStaffList);
+router.post('/staff', postCreateStaff);
+router.patch('/staff/:id', patchStaff);
+router.patch('/staff/:id/password', patchStaffPassword);
+router.patch('/staff/:id/status', patchStaffStatus);
+router.get('/staff-scans', getStaffScans);
 
 export default router;

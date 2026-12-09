@@ -20,3 +20,4 @@ logs/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+server/src/config/env.js

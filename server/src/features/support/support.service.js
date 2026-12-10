@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { invalidateUserAuthCache } from '../../config/cache.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { sendSupportResolutionEmail } from '../../services/email.service.js';
 import { User } from '../auth/auth.model.js';
@@ -172,6 +173,7 @@ export async function resolveSupportTicket({
       bookingCode: updatedTicket.bookingCode || '',
       description: `Goodwill support credit (${updatedTicket.ticketCode})`,
     });
+    await invalidateUserAuthCache(targetUserId.toString());
   }
 
   if (targetUserId) {

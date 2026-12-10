@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateUserBookingsCache } from '../../config/cache.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { Booking } from '../bookings/booking.model.js';
 import { evaluateEntryWindow } from '../bookings/entryWindow.js';
@@ -349,6 +350,7 @@ export async function scanAndValidateTicket({
   }
 
   const updatedSnapshot = formatTicketSnapshot(updated);
+  await invalidateUserBookingsCache(updated.userId?._id?.toString() || updated.userId?.toString());
 
   return {
     valid: true,

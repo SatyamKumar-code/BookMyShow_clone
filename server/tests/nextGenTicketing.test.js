@@ -12,6 +12,12 @@ process.env.CLIENT_URL ??= 'http://localhost:5173';
 process.env.INSTANCE_ID ??= 'test-node-1';
 
 const { createApp } = await import('../src/app.js');
+const { redisClient } = await import('../src/config/redis.js');
+const {
+  computeJitteredTtl,
+  getOrSetCache,
+  setCacheValue,
+} = await import('../src/config/cache.js');
 const { User } = await import('../src/features/auth/auth.model.js');
 const { AUTH_COOKIE_NAME } = await import('../src/features/auth/auth.service.js');
 const { createIdempotencyMiddleware } = await import('../src/middlewares/idempotency.js');
@@ -276,6 +282,87 @@ describe('Per-Show Language/Format Aggregation & Coming Soon Alert RBAC (Phase 5
       assert.equal(staffRes.status, 403);
     } finally {
       userMock.mock.restore();
+    }
+  });
+});
+
+describe('Redis Jittered TTL & Automatic Cache Read/Write Sync', () => {
+  it('computes randomized jittered TTL bounds to avoid stampedes', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const ttl = computeJitteredTtl(120, 30);
+      assert.ok(ttl >= 120 && ttl <= 150, `Expected 120..150, got ${ttl}`);
+    }
+    assert.equal(computeJitteredTtl(60, 0), 60);
+  });
+
+  it('reads from Redis on hit, populates with jittered EX on miss, and syncs updates on write', async () => {
+    const store = new Map();
+    const originalStatusDesc = Object.getOwnPropertyDescriptor(redisClient, 'status');
+    Object.defineProperty(redisClient, 'status', {
+      configurable: true,
+      get: () => 'ready',
+    });
+
+    let lastSetTtl = null;
+    const getMock = mock.method(redisClient, 'get', async (k) => store.get(k) || null);
+    const setMock = mock.method(redisClient, 'set', async (k, val, _ex, ttl) => {
+      store.set(k, val);
+      lastSetTtl = ttl;
+      return 'OK';
+    });
+
+    try {
+      let dbReads = 0;
+      const missRes = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => {
+          dbReads += 1;
+          return [{ name: 'Nachos', price: 220 }];
+        },
+      });
+      assert.equal(missRes.cacheHit, false);
+      assert.equal(dbReads, 1);
+      assert.ok(lastSetTtl >= 300 && lastSetTtl <= 360);
+
+      const hitRes = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => {
+          dbReads += 1;
+          return [{ name: 'ShouldNotReadDb', price: 999 }];
+        },
+      });
+      assert.equal(hitRes.cacheHit, true);
+      assert.equal(dbReads, 1);
+      assert.equal(hitRes.data[0].name, 'Nachos');
+
+      // DB update triggers automatic Redis write-through sync
+      await setCacheValue({
+        key: 'bookings:snacks:active',
+        value: [{ name: 'Popcorn Combo', price: 320 }],
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+      });
+
+      const refreshedHit = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => [],
+      });
+      assert.equal(refreshedHit.cacheHit, true);
+      assert.equal(refreshedHit.data[0].name, 'Popcorn Combo');
+    } finally {
+      getMock.mock.restore();
+      setMock.mock.restore();
+      if (originalStatusDesc) {
+        Object.defineProperty(redisClient, 'status', originalStatusDesc);
+      } else {
+        delete redisClient.status;
+      }
     }
   });
 });
@@ -553,6 +640,87 @@ describe('Post-Booking F&B Concession Orders & Staff Queue RBAC (Phase 59)', () 
       assert.equal(adminOrderRes.status, 403);
     } finally {
       userMock.mock.restore();
+    }
+  });
+});
+
+describe('Redis Jittered TTL & Automatic Cache Read/Write Sync', () => {
+  it('computes randomized jittered TTL bounds to avoid stampedes', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const ttl = computeJitteredTtl(120, 30);
+      assert.ok(ttl >= 120 && ttl <= 150, `Expected 120..150, got ${ttl}`);
+    }
+    assert.equal(computeJitteredTtl(60, 0), 60);
+  });
+
+  it('reads from Redis on hit, populates with jittered EX on miss, and syncs updates on write', async () => {
+    const store = new Map();
+    const originalStatusDesc = Object.getOwnPropertyDescriptor(redisClient, 'status');
+    Object.defineProperty(redisClient, 'status', {
+      configurable: true,
+      get: () => 'ready',
+    });
+
+    let lastSetTtl = null;
+    const getMock = mock.method(redisClient, 'get', async (k) => store.get(k) || null);
+    const setMock = mock.method(redisClient, 'set', async (k, val, _ex, ttl) => {
+      store.set(k, val);
+      lastSetTtl = ttl;
+      return 'OK';
+    });
+
+    try {
+      let dbReads = 0;
+      const missRes = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => {
+          dbReads += 1;
+          return [{ name: 'Nachos', price: 220 }];
+        },
+      });
+      assert.equal(missRes.cacheHit, false);
+      assert.equal(dbReads, 1);
+      assert.ok(lastSetTtl >= 300 && lastSetTtl <= 360);
+
+      const hitRes = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => {
+          dbReads += 1;
+          return [{ name: 'ShouldNotReadDb', price: 999 }];
+        },
+      });
+      assert.equal(hitRes.cacheHit, true);
+      assert.equal(dbReads, 1);
+      assert.equal(hitRes.data[0].name, 'Nachos');
+
+      // DB update triggers automatic Redis write-through sync
+      await setCacheValue({
+        key: 'bookings:snacks:active',
+        value: [{ name: 'Popcorn Combo', price: 320 }],
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+      });
+
+      const refreshedHit = await getOrSetCache({
+        key: 'bookings:snacks:active',
+        ttlSeconds: 300,
+        jitterSeconds: 60,
+        loader: async () => [],
+      });
+      assert.equal(refreshedHit.cacheHit, true);
+      assert.equal(refreshedHit.data[0].name, 'Popcorn Combo');
+    } finally {
+      getMock.mock.restore();
+      setMock.mock.restore();
+      if (originalStatusDesc) {
+        Object.defineProperty(redisClient, 'status', originalStatusDesc);
+      } else {
+        delete redisClient.status;
+      }
     }
   });
 });

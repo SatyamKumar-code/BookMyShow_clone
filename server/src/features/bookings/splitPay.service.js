@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import QRCode from 'qrcode';
+import {
+  invalidateShowRelatedCaches,
+  invalidateUserAuthCache,
+  invalidateUserBookingsCache,
+} from '../../config/cache.js';
 import { env } from '../../config/env.js';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
@@ -130,6 +135,7 @@ export async function initiateSplitSession({
     }
   }
 
+  await invalidateShowRelatedCaches({ showId });
   emitSeatLocked(io, showId, {
     seatIds: uniqueSeatIds,
     lockedBy: userId,
@@ -396,6 +402,11 @@ export async function paySplitParticipantShare({
         }
       }
 
+      await Promise.all([
+        invalidateShowRelatedCaches({ showId: showIdStr, eventId: showPop.eventId?._id?.toString() || showPop.eventId?.toString() }),
+        invalidateUserBookingsCache(lockedToComplete.organizerId.toString()),
+        invalidateUserAuthCache(lockedToComplete.organizerId.toString()),
+      ]);
       emitSeatBooked(io, showIdStr, { seatIds });
 
       createInAppNotification({

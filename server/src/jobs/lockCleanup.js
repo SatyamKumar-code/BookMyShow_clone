@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateShowRelatedCaches } from '../config/cache.js';
 import { recordJobRun } from '../config/metrics.js';
 import { Show } from '../features/events/show.model.js';
 import { emitSeatUnlocked } from '../features/bookings/bookings.socket.js';
@@ -55,16 +56,20 @@ export async function releaseExpiredSeatLocks(io) {
     );
 
     totalReleased += expiredSeatIds.length;
+    await invalidateShowRelatedCaches({ showId: show._id.toString() });
     emitSeatUnlocked(io, show._id.toString(), { seatIds: expiredSeatIds });
   }
 
-  await Show.updateMany(
+  const gaPullResult = await Show.updateMany(
     {
       seatingMode: 'general_admission',
       gaLocks: { $elemMatch: { lockExpiresAt: { $lt: now } } },
     },
     { $pull: { gaLocks: { lockExpiresAt: { $lt: now } } } }
   );
+  if ((gaPullResult.modifiedCount || 0) > 0) {
+    await invalidateShowRelatedCaches();
+  }
 
   return totalReleased;
 }

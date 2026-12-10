@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
+import {
+  SNACKS_CATALOG_CACHE_KEY,
+  deleteCacheByPattern,
+  invalidateShowRelatedCaches,
+  invalidateUserAuthCache,
+  invalidateUserBookingsCache,
+  setCacheValue,
+} from '../../config/cache.js';
 import { getMongoStatus } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { getMetricsSnapshot } from '../../config/metrics.js';
@@ -45,20 +53,16 @@ export async function invalidateEventsCache() {
     return 0;
   }
 
-  let deletedCount = 0;
-  let cursor = '0';
+  const [eventsCleared, showsCleared, seatsCleared, resaleCleared] = await Promise.all([
+    deleteCacheByPattern('events:*'),
+    deleteCacheByPattern('shows:event:*'),
+    deleteCacheByPattern('show:seats:*'),
+    deleteCacheByPattern('bookings:resale:*'),
+  ]);
 
-  do {
-    const [nextCursor, keys] = await redisClient.scan(cursor, 'MATCH', 'events:*', 'COUNT', 100);
-    cursor = nextCursor;
-    if (keys.length > 0) {
-      await redisClient.del(...keys);
-      deletedCount += keys.length;
-    }
-  } while (cursor !== '0');
-
+  const deletedCount = eventsCleared + showsCleared + seatsCleared + resaleCleared;
   if (deletedCount > 0) {
-    console.log(`[Redis] Invalidated ${deletedCount} event cache key(s)`);
+    console.log(`[Redis] Invalidated ${deletedCount} event/show cache key(s)`);
   }
   return deletedCount;
 }
@@ -546,7 +550,13 @@ export async function cancelShowByAdmin({ showId, reason = 'Show cancelled by ve
   if (releasedSeatIds.length > 0) {
     emitSeatUnlocked(io, showId.toString(), { seatIds: releasedSeatIds });
   }
-  await invalidateEventsCache();
+  await Promise.all([
+    invalidateEventsCache(),
+    invalidateShowRelatedCaches({ showId }),
+    ...bookings.map((b) =>
+      invalidateUserBookingsCache(b.userId?._id?.toString() || b.userId?.toString())
+    ),
+  ]);
 
   return {
     showId: show._id.toString(),
@@ -610,6 +620,8 @@ export async function toggleShowSeatBlock({ showId, seatIds, block = true, io })
   } else {
     emitSeatUnlocked(io, showId.toString(), { seatIds: normalizedIds });
   }
+
+  await invalidateShowRelatedCaches({ showId });
 
   return {
     showId: showId.toString(),
@@ -1434,6 +1446,7 @@ export async function updateStaffAccount(staffId, { name, assignedVenueId, gateL
     throw new AppError('Staff account not found', 404);
   }
 
+  await invalidateUserAuthCache(staffId);
   return staff.toSafeObject();
 }
 
@@ -1448,12 +1461,16 @@ export async function resetStaffPassword(staffId, newPassword) {
   }
 
   staff.passwordHash = newPassword;
+  staff.tokenVersion = (Number(staff.tokenVersion) || 0) + 1;
   await staff.save();
+  await invalidateUserAuthCache(staffId);
   return { id: staff._id.toString(), name: staff.name };
 }
 
 export async function updateStaffAccountStatus(staffId, isActive) {
-  return updateStaffAccount(staffId, { isActive });
+  const res = await updateStaffAccount(staffId, { isActive });
+  await invalidateUserAuthCache(staffId);
+  return res;
 }
 
 /**
@@ -1665,6 +1682,18 @@ export async function updatePromoCode(promoId, payload) {
   return promo;
 }
 
+async function syncActiveSnacksCache() {
+  const activeSnacks = await SnackItem.find({ isAvailable: true })
+    .sort({ category: 1, price: 1 })
+    .lean();
+  await setCacheValue({
+    key: SNACKS_CATALOG_CACHE_KEY,
+    value: activeSnacks,
+    ttlSeconds: 600,
+    jitterSeconds: 120,
+  });
+}
+
 export async function listAllSnacks() {
   return SnackItem.find({}).sort({ category: 1, name: 1 }).lean();
 }
@@ -1684,6 +1713,7 @@ export async function createSnackItem(payload) {
     isAvailable: true,
   });
 
+  await syncActiveSnacksCache();
   return snack.toObject();
 }
 
@@ -1701,6 +1731,7 @@ export async function updateSnackItem(snackId, payload) {
   if (!snack) {
     throw new AppError('Snack item not found', 404);
   }
+  await syncActiveSnacksCache();
   return snack;
 }
 

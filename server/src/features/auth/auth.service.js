@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { invalidateUserAuthCache } from '../../config/cache.js';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import {
@@ -159,6 +160,7 @@ export async function getUserById(userId) {
   if (!user) {
     throw new AppError('User account not found', 404);
   }
+  await invalidateUserAuthCache(userId);
   return user.toSafeObject();
 }
 
@@ -174,6 +176,7 @@ export async function updatePreferredCity(userId, city) {
   if (!user) {
     throw new AppError('User account not found', 404);
   }
+  await invalidateUserAuthCache(userId);
   return user.toSafeObject();
 }
 
@@ -257,6 +260,7 @@ export async function resetPasswordWithOtp({ email, otp, newPassword }) {
   user.resetOtpHash = '';
   user.resetOtpExpiresAt = null;
   await user.save();
+  await invalidateUserAuthCache(user._id.toString());
 
   return { message: 'Password updated cleanly! Please sign in with your new password.' };
 }
@@ -284,6 +288,7 @@ export async function changeUserPassword({ userId, currentPassword, newPassword 
   user.passwordHash = newPassword;
   user.tokenVersion = (Number(user.tokenVersion) || 0) + 1;
   await user.save();
+  await invalidateUserAuthCache(userId);
 
   const token = signAuthToken(user);
   return {
@@ -295,6 +300,7 @@ export async function changeUserPassword({ userId, currentPassword, newPassword 
 
 export async function logoutAllUserSessions(userId) {
   await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
+  await invalidateUserAuthCache(userId);
   return { message: 'Signed out from all active devices and browsers cleanly.' };
 }
 
@@ -346,6 +352,7 @@ export async function toggleUserTwoFactor({ userId, enabled }) {
     throw new AppError('User account not found', 404);
   }
 
+  await invalidateUserAuthCache(userId);
   return {
     user: user.toSafeObject(),
     message: Boolean(enabled)

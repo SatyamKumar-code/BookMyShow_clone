@@ -1,3 +1,4 @@
+import { invalidateUserAuthCache } from '../../config/cache.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { User } from '../auth/auth.model.js';
 import { createInAppNotification } from '../notifications/notification.model.js';
@@ -107,6 +108,7 @@ export async function purchaseBmsPass({ userId, planCode, payWithWallet = false 
     monthlyPerksUsed: existingActive.isActive ? user.bmsPass.monthlyPerksUsed || 0 : 0,
   };
   await user.save();
+  await invalidateUserAuthCache(userId);
 
   createInAppNotification({
     userId,

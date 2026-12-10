@@ -2,6 +2,16 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import QRCode from 'qrcode';
 import Razorpay from 'razorpay';
+import {
+  SNACKS_CATALOG_CACHE_KEY,
+  deleteCacheKeys,
+  getOrSetCache,
+  invalidateShowRelatedCaches,
+  invalidateUserAuthCache,
+  invalidateUserBookingsCache,
+  showResaleCacheKey,
+  userBookingsCacheKey,
+} from '../../config/cache.js';
 import { env } from '../../config/env.js';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
@@ -301,7 +311,13 @@ function calculateTotals(seats) {
 }
 
 export async function listAvailableSnacks() {
-  return SnackItem.find({ isAvailable: true }).sort({ category: 1, price: 1 }).lean();
+  const { data } = await getOrSetCache({
+    key: SNACKS_CATALOG_CACHE_KEY,
+    ttlSeconds: 600,
+    jitterSeconds: 120,
+    loader: () => SnackItem.find({ isAvailable: true }).sort({ category: 1, price: 1 }).lean(),
+  });
+  return data;
 }
 
 export async function validatePromoCodeForOrder({ code, subtotal }) {
@@ -520,6 +536,7 @@ export async function lockSeats({ showId, seatIds, userId, io }) {
   const totals = calculateTotals(lockedSeats);
 
   await setRedisSeatLockShadow(showId, uniqueSeatIds, userId);
+  await invalidateShowRelatedCaches({ showId });
   emitSeatLocked(io, showId, {
     seatIds: uniqueSeatIds,
     lockedBy: userId,
@@ -616,6 +633,7 @@ export async function lockZones({ showId, selections = [], userId, io }) {
 
   const totals = calculateTotals(lockedSeats);
   const virtualIds = lockedSeats.map((s) => s.seatId);
+  await invalidateShowRelatedCaches({ showId });
   emitSeatLocked(io, showId, {
     seatIds: virtualIds,
     lockedBy: userId,
@@ -663,6 +681,7 @@ export async function unlockSeats({ showId, seatIds, userId, io }) {
       { _id: showId },
       { $pull: { gaLocks: { userId: userObjectId } } }
     );
+    await invalidateShowRelatedCaches({ showId });
     emitSeatUnlocked(io, showId, { seatIds: uniqueSeatIds });
     return { releasedSeatIds: uniqueSeatIds };
   }
@@ -693,6 +712,7 @@ export async function unlockSeats({ showId, seatIds, userId, io }) {
   );
 
   await clearRedisSeatLockShadow(showId, seatsToRelease);
+  await invalidateShowRelatedCaches({ showId });
   emitSeatUnlocked(io, showId, { seatIds: seatsToRelease });
 
   return { releasedSeatIds: seatsToRelease };
@@ -1375,6 +1395,11 @@ export async function verifyPaymentAndConfirmBooking({
   }
 
   await clearRedisSeatLockShadow(showId, seatIds);
+  await Promise.all([
+    invalidateShowRelatedCaches({ showId, eventId: booking.eventId?._id?.toString() || booking.eventId?.toString() }),
+    invalidateUserBookingsCache(userId),
+    invalidateUserAuthCache(userId),
+  ]);
   emitSeatBooked(io, showId, { seatIds });
 
   createInAppNotification({
@@ -1594,6 +1619,11 @@ export async function cancelBooking({
 
   emitSeatUnlocked(io, showId, { seatIds });
   notifyWaitlistForShow(showId).catch(() => { });
+  await Promise.all([
+    invalidateShowRelatedCaches({ showId, eventId: booking.eventId?._id?.toString() || booking.eventId?.toString() }),
+    invalidateUserBookingsCache(ownerId),
+    invalidateUserAuthCache(ownerId),
+  ]);
 
   const refundSummary = {
     ...breakdown,
@@ -1682,6 +1712,7 @@ export async function topUpUserWallet({
     description: `Wallet top-up of ₹${validAmount} via ${paymentMethodLabel}`,
   });
 
+  await invalidateUserAuthCache(userId);
   return {
     walletBalance: updatedUser.walletBalance,
     transaction: transaction.toObject(),
@@ -1691,15 +1722,21 @@ export async function topUpUserWallet({
 export async function getMyBookings(userId) {
   await syncMissedBookingsForExpiredHalftime();
 
-  const bookings = await Booking.find({
-    userId,
-    paymentStatus: { $in: ['paid', 'refunded'] },
-  })
-    .populate('eventId', 'title posterUrl category durationMinutes')
-    .populate('venueId', 'name city screenName')
-    .populate('showId', 'startTime format language')
-    .sort({ createdAt: -1 })
-    .lean();
+  const { data: bookings } = await getOrSetCache({
+    key: userBookingsCacheKey(userId),
+    ttlSeconds: 90,
+    jitterSeconds: 25,
+    loader: () =>
+      Booking.find({
+        userId,
+        paymentStatus: { $in: ['paid', 'refunded'] },
+      })
+        .populate('eventId', 'title posterUrl category durationMinutes')
+        .populate('venueId', 'name city screenName')
+        .populate('showId', 'startTime format language')
+        .sort({ createdAt: -1 })
+        .lean(),
+  });
 
   return bookings.map((b) => enrichBookingLifecycle(b));
 }
@@ -2053,6 +2090,19 @@ export async function rescheduleBooking({
     booking: updatedBooking,
   }).catch(() => {});
 
+  await Promise.all([
+    invalidateShowRelatedCaches({
+      showId: oldShowId,
+      eventId: booking.eventId?._id?.toString() || booking.eventId?.toString(),
+    }),
+    invalidateShowRelatedCaches({
+      showId: targetShow._id.toString(),
+      eventId: booking.eventId?._id?.toString() || booking.eventId?.toString(),
+    }),
+    invalidateUserBookingsCache(userId),
+    invalidateUserAuthCache(userId),
+  ]);
+
   return {
     booking: enrichBookingLifecycle(updatedBooking),
     fareSummary,
@@ -2195,6 +2245,11 @@ export async function transferTicketOwnership({
     booking: booking.toObject(),
   }).catch(() => {});
 
+  await Promise.all([
+    invalidateUserBookingsCache(senderUserId),
+    invalidateUserBookingsCache(recipient._id.toString()),
+  ]);
+
   return {
     bookingCode: booking.bookingCode,
     recipientEmail: recipient.email,
@@ -2247,6 +2302,10 @@ export async function listTicketForResale({ bookingCode, userId }) {
   await booking.save();
 
   notifyWaitlistForShow(booking.showId._id.toString()).catch(() => {});
+  await Promise.all([
+    deleteCacheKeys(showResaleCacheKey(booking.showId._id.toString())),
+    invalidateUserBookingsCache(userId),
+  ]);
 
   return {
     bookingCode: booking.bookingCode,
@@ -2274,33 +2333,47 @@ export async function cancelResaleListing({ bookingCode, userId }) {
   booking.resalePrice = 0;
   await booking.save();
 
+  await Promise.all([
+    deleteCacheKeys(showResaleCacheKey(booking.showId?.toString())),
+    invalidateUserBookingsCache(userId),
+  ]);
+
   return { bookingCode: booking.bookingCode, resaleStatus: 'none' };
 }
 
 export async function getResaleListingsForShow(showId) {
-  const now = new Date();
-  const listings = await Booking.find({
-    showId,
-    paymentStatus: 'paid',
-    entryStatus: 'pending',
-    resaleStatus: 'listed',
-  })
-    .select('bookingCode seats resalePrice resaleListedAt showId')
-    .populate('showId', 'startTime')
-    .sort({ resaleListedAt: 1 })
-    .lean();
+  const { data } = await getOrSetCache({
+    key: showResaleCacheKey(showId),
+    ttlSeconds: 60,
+    jitterSeconds: 20,
+    loader: async () => {
+      const now = new Date();
+      const listings = await Booking.find({
+        showId,
+        paymentStatus: 'paid',
+        entryStatus: 'pending',
+        resaleStatus: 'listed',
+      })
+        .select('bookingCode seats resalePrice resaleListedAt showId')
+        .populate('showId', 'startTime')
+        .sort({ resaleListedAt: 1 })
+        .lean();
 
-  return listings
-    .filter((item) => {
-      const start = item.showId?.startTime ? new Date(item.showId.startTime) : null;
-      return start && start.getTime() - now.getTime() >= RESCHEDULE_CUTOFF_MS;
-    })
-    .map((item) => ({
-      bookingCode: item.bookingCode,
-      seats: item.seats,
-      resalePrice: item.resalePrice,
-      resaleListedAt: item.resaleListedAt,
-    }));
+      return listings
+        .filter((item) => {
+          const start = item.showId?.startTime ? new Date(item.showId.startTime) : null;
+          return start && start.getTime() - now.getTime() >= RESCHEDULE_CUTOFF_MS;
+        })
+        .map((item) => ({
+          bookingCode: item.bookingCode,
+          seats: item.seats,
+          resalePrice: item.resalePrice,
+          resaleListedAt: item.resaleListedAt,
+        }));
+    },
+  });
+
+  return data;
 }
 
 /**
@@ -2461,6 +2534,14 @@ export async function claimResaleListing({
       showId: existingListing.showId,
     },
   }).catch(() => {});
+
+  await Promise.all([
+    deleteCacheKeys(showResaleCacheKey(showId)),
+    invalidateUserBookingsCache(sellerId),
+    invalidateUserBookingsCache(buyerUserId),
+    invalidateUserAuthCache(sellerId),
+    invalidateUserAuthCache(buyerUserId),
+  ]);
 
   return {
     bookingCode: claimed.bookingCode,

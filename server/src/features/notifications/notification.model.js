@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateUserNotificationsCache } from '../../config/cache.js';
 
 const notificationSchema = new mongoose.Schema(
   {
@@ -53,13 +54,15 @@ export async function createInAppNotification({
 }) {
   try {
     if (!userId || mongoose.connection.readyState !== 1) return null;
-    return await Notification.create({
+    const created = await Notification.create({
       userId,
       type,
       title: String(title || 'Notification').slice(0, 120),
       message: String(message || '').slice(0, 300),
       link: String(link || ''),
     });
+    await invalidateUserNotificationsCache(userId);
+    return created;
   } catch (err) {
     console.warn('[Notification] Create failed:', err.message);
     return null;

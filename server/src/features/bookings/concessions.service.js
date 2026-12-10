@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { invalidateUserAuthCache } from '../../config/cache.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { User } from '../auth/auth.model.js';
 import { createInAppNotification } from '../notifications/notification.model.js';
@@ -146,6 +147,7 @@ export async function createPostBookingConcessionOrder({
         bookingCode: booking.bookingCode,
         description: `F&B Concession order for ${booking.bookingCode}`,
       });
+      await invalidateUserAuthCache(userId);
     }
   }
 

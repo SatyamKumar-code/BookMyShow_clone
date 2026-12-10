@@ -1,5 +1,10 @@
-import { getRedisStatus, redisClient } from '../../config/redis.js';
-import { recordCacheEvent } from '../../config/metrics.js';
+import {
+  deleteCacheByPattern,
+  deleteCacheKeys,
+  getOrSetCache,
+  invalidateUserAuthCache,
+  showSeatsCacheKey,
+} from '../../config/cache.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { sendWaitlistNotificationEmail } from '../../services/email.service.js';
 import { invalidateEventsCache } from '../admin/admin.service.js';
@@ -55,59 +60,44 @@ export async function listEvents({
     releaseStatus,
     search,
   });
-  const redisReady = getRedisStatus() === 'ready';
 
-  if (redisReady) {
-    try {
-      const cached = await redisClient.get(cacheKey);
-      if (cached) {
-        recordCacheEvent(true);
-        return { events: JSON.parse(cached), cacheHit: true };
+  const { data: events, cacheHit } = await getOrSetCache({
+    key: cacheKey,
+    ttlSeconds: EVENTS_LIST_TTL_SECONDS,
+    jitterSeconds: 60,
+    loader: async () => {
+      const query = { isActive: true };
+
+      if (city && city !== 'All') {
+        query.cities = city;
       }
-      recordCacheEvent(false);
-    } catch (err) {
-      console.warn('[Redis] Cache read skipped:', err.message);
-    }
-  }
+      if (category && category !== 'All') {
+        query.category = category;
+      }
+      if (genre && genre !== 'All') {
+        query.genres = genre;
+      }
+      if (language && language !== 'All') {
+        query.languages = language;
+      }
+      if (format && format !== 'All') {
+        query.formats = format;
+      }
+      if (releaseStatus && releaseStatus !== 'All') {
+        query.releaseStatus = releaseStatus;
+      }
+      if (search && search.trim()) {
+        const regex = new RegExp(escapeRegex(search.trim()), 'i');
+        query.$or = [{ title: regex }, { description: regex }, { genres: regex }];
+      }
 
-  const query = { isActive: true };
+      return Event.find(query)
+        .sort({ isFeatured: -1, rating: -1, releaseDate: -1 })
+        .lean();
+    },
+  });
 
-  if (city && city !== 'All') {
-    query.cities = city;
-  }
-  if (category && category !== 'All') {
-    query.category = category;
-  }
-  if (genre && genre !== 'All') {
-    query.genres = genre;
-  }
-  if (language && language !== 'All') {
-    query.languages = language;
-  }
-  if (format && format !== 'All') {
-    query.formats = format;
-  }
-  if (releaseStatus && releaseStatus !== 'All') {
-    query.releaseStatus = releaseStatus;
-  }
-  if (search && search.trim()) {
-    const regex = new RegExp(escapeRegex(search.trim()), 'i');
-    query.$or = [{ title: regex }, { description: regex }, { genres: regex }];
-  }
-
-  const events = await Event.find(query)
-    .sort({ isFeatured: -1, rating: -1, releaseDate: -1 })
-    .lean();
-
-  if (redisReady) {
-    try {
-      await redisClient.set(cacheKey, JSON.stringify(events), 'EX', EVENTS_LIST_TTL_SECONDS);
-    } catch (err) {
-      console.warn('[Redis] Cache write skipped:', err.message);
-    }
-  }
-
-  return { events, cacheHit: false };
+  return { events, cacheHit };
 }
 
 /**
@@ -115,40 +105,26 @@ export async function listEvents({
  */
 export async function getEventById(idOrSlug) {
   const cacheKey = `events:detail:${idOrSlug}`;
-  const redisReady = getRedisStatus() === 'ready';
 
-  if (redisReady) {
-    try {
-      const cached = await redisClient.get(cacheKey);
-      if (cached) {
-        recordCacheEvent(true);
-        return { event: JSON.parse(cached), cacheHit: true };
+  const { data: event, cacheHit } = await getOrSetCache({
+    key: cacheKey,
+    ttlSeconds: EVENT_DETAIL_TTL_SECONDS,
+    jitterSeconds: 120,
+    loader: async () => {
+      const isObjectId = /^[a-f\d]{24}$/i.test(idOrSlug);
+      const query = isObjectId
+        ? { _id: idOrSlug, isActive: true }
+        : { slug: idOrSlug, isActive: true };
+
+      const found = await Event.findOne(query).lean();
+      if (!found) {
+        throw new AppError('Event not found', 404);
       }
-      recordCacheEvent(false);
-    } catch (err) {
-      console.warn('[Redis] Detail cache read skipped:', err.message);
-    }
-  }
+      return found;
+    },
+  });
 
-  const isObjectId = /^[a-f\d]{24}$/i.test(idOrSlug);
-  const query = isObjectId
-    ? { _id: idOrSlug, isActive: true }
-    : { slug: idOrSlug, isActive: true };
-
-  const event = await Event.findOne(query).lean();
-  if (!event) {
-    throw new AppError('Event not found', 404);
-  }
-
-  if (redisReady) {
-    try {
-      await redisClient.set(cacheKey, JSON.stringify(event), 'EX', EVENT_DETAIL_TTL_SECONDS);
-    } catch (err) {
-      console.warn('[Redis] Detail cache write skipped:', err.message);
-    }
-  }
-
-  return { event, cacheHit: false };
+  return { event, cacheHit };
 }
 
 /**
@@ -201,210 +177,244 @@ export function extractShowFormatLanguageOptions(shows = []) {
  */
 export async function getShowsForEvent(eventId, { city, date, language, format } = {}) {
   const { event } = await getEventById(eventId);
-  const now = new Date();
+  const cacheKey = [
+    'shows:event',
+    event._id.toString(),
+    (city || 'all').toLowerCase(),
+    (date || 'first').toLowerCase(),
+    (language || 'all').toLowerCase(),
+    (format || 'all').toLowerCase(),
+  ].join(':');
 
-  const baseQuery = {
-    eventId: event._id,
-    startTime: { $gte: now },
-    isCancelled: { $ne: true },
-  };
+  const { data } = await getOrSetCache({
+    key: cacheKey,
+    ttlSeconds: 60,
+    jitterSeconds: 20,
+    loader: async () => {
+      const now = new Date();
+      const baseQuery = {
+        eventId: event._id,
+        startTime: { $gte: now },
+        isCancelled: { $ne: true },
+      };
 
-  if (city && city !== 'All') {
-    baseQuery.city = city;
-  }
+      if (city && city !== 'All') {
+        baseQuery.city = city;
+      }
 
-  const allCityUpcoming = await Show.find(baseQuery)
-    .populate('venueId', 'name city address screenName amenities')
-    .sort({ startTime: 1 })
-    .lean();
+      const allCityUpcoming = await Show.find(baseQuery)
+        .populate('venueId', 'name city address screenName amenities')
+        .sort({ startTime: 1 })
+        .lean();
 
-  const { availableLanguages, availableFormats, formatLanguageCombos } =
-    extractShowFormatLanguageOptions(allCityUpcoming);
+      const { availableLanguages, availableFormats, formatLanguageCombos } =
+        extractShowFormatLanguageOptions(allCityUpcoming);
 
-  const allUpcoming = allCityUpcoming.filter((show) => {
-    if (language && language !== 'All' && show.language !== language) return false;
-    if (format && format !== 'All' && show.format !== format) return false;
-    return true;
+      const allUpcoming = allCityUpcoming.filter((show) => {
+        if (language && language !== 'All' && show.language !== language) return false;
+        if (format && format !== 'All' && show.format !== format) return false;
+        return true;
+      });
+
+      const dateSet = new Set();
+      for (const show of allUpcoming) {
+        const key = new Date(show.startTime).toISOString().slice(0, 10);
+        dateSet.add(key);
+      }
+      const availableDates = Array.from(dateSet).sort();
+
+      const targetDate = date || availableDates[0] || null;
+      const filteredShows = targetDate
+        ? allUpcoming.filter(
+            (s) => new Date(s.startTime).toISOString().slice(0, 10) === targetDate
+          )
+        : allUpcoming;
+
+      const venueMap = new Map();
+      for (const show of filteredShows) {
+        const venue = show.venueId;
+        if (!venue) continue;
+        const vKey = venue._id.toString();
+
+        if (!venueMap.has(vKey)) {
+          venueMap.set(vKey, {
+            venue: {
+              _id: venue._id,
+              name: venue.name,
+              city: venue.city,
+              address: venue.address,
+              screenName: venue.screenName,
+              amenities: Array.isArray(venue.amenities) ? venue.amenities : ['M-Ticket'],
+            },
+            showtimes: [],
+          });
+        }
+
+        const isGa = show.seatingMode === 'general_admission';
+        const totalSeats = isGa
+          ? (show.zones || []).reduce((sum, z) => sum + (Number(z.totalCapacity) || 0), 0)
+          : show.seats.length;
+        const availableCount = isGa
+          ? (show.zones || []).reduce(
+              (sum, z) =>
+                sum +
+                computeZoneAvailability({ zone: z, gaLocks: show.gaLocks || [], now }).remainingCapacity,
+              0
+            )
+          : show.seats.filter(
+              (seat) =>
+                seat.status === 'available' ||
+                (seat.status === 'locked' && seat.lockExpiresAt && new Date(seat.lockExpiresAt) <= now)
+            ).length;
+        const { bookedPercent, occupancyStatus } = classifyShowOccupancy({
+          totalSeats,
+          availableCount,
+        });
+
+        venueMap.get(vKey).showtimes.push({
+          _id: show._id,
+          startTime: show.startTime,
+          format: show.format,
+          language: show.language,
+          seatingMode: show.seatingMode || 'seated',
+          totalSeats,
+          availableCount,
+          bookedPercent,
+          occupancyStatus,
+        });
+      }
+
+      return {
+        event,
+        availableDates,
+        availableLanguages,
+        availableFormats,
+        formatLanguageCombos,
+        selectedDate: targetDate,
+        venues: Array.from(venueMap.values()),
+      };
+    },
   });
 
-  // Extract distinct YYYY-MM-DD date keys available
-  const dateSet = new Set();
-  for (const show of allUpcoming) {
-    const key = new Date(show.startTime).toISOString().slice(0, 10);
-    dateSet.add(key);
-  }
-  const availableDates = Array.from(dateSet).sort();
-
-  const targetDate = date || availableDates[0] || null;
-  const filteredShows = targetDate
-    ? allUpcoming.filter(
-        (s) => new Date(s.startTime).toISOString().slice(0, 10) === targetDate
-      )
-    : allUpcoming;
-
-  const venueMap = new Map();
-  for (const show of filteredShows) {
-    const venue = show.venueId;
-    if (!venue) continue;
-    const vKey = venue._id.toString();
-
-    if (!venueMap.has(vKey)) {
-      venueMap.set(vKey, {
-        venue: {
-          _id: venue._id,
-          name: venue.name,
-          city: venue.city,
-          address: venue.address,
-          screenName: venue.screenName,
-          amenities: Array.isArray(venue.amenities) ? venue.amenities : ['M-Ticket'],
-        },
-        showtimes: [],
-      });
-    }
-
-    const isGa = show.seatingMode === 'general_admission';
-    const totalSeats = isGa
-      ? (show.zones || []).reduce((sum, z) => sum + (Number(z.totalCapacity) || 0), 0)
-      : show.seats.length;
-    const availableCount = isGa
-      ? (show.zones || []).reduce(
-          (sum, z) =>
-            sum +
-            computeZoneAvailability({ zone: z, gaLocks: show.gaLocks || [], now }).remainingCapacity,
-          0
-        )
-      : show.seats.filter(
-          (seat) =>
-            seat.status === 'available' ||
-            (seat.status === 'locked' && seat.lockExpiresAt && new Date(seat.lockExpiresAt) <= now)
-        ).length;
-    const { bookedPercent, occupancyStatus } = classifyShowOccupancy({
-      totalSeats,
-      availableCount,
-    });
-
-    venueMap.get(vKey).showtimes.push({
-      _id: show._id,
-      startTime: show.startTime,
-      format: show.format,
-      language: show.language,
-      seatingMode: show.seatingMode || 'seated',
-      totalSeats,
-      availableCount,
-      bookedPercent,
-      occupancyStatus,
-    });
-  }
-
-  return {
-    event,
-    availableDates,
-    availableLanguages,
-    availableFormats,
-    formatLanguageCombos,
-    selectedDate: targetDate,
-    venues: Array.from(venueMap.values()),
-  };
+  return data;
 }
 
 /**
  * Fetch live seat inventory for a specific show, lazily releasing expired locks.
  */
 export async function getShowSeats(showId) {
-  const now = new Date();
+  const { data } = await getOrSetCache({
+    key: showSeatsCacheKey(showId),
+    ttlSeconds: 25,
+    jitterSeconds: 10,
+    loader: async () => {
+      const now = new Date();
 
-  await Show.updateOne(
-    { _id: showId },
-    {
-      $set: {
-        'seats.$[expired].status': 'available',
-        'seats.$[expired].lockedBy': null,
-        'seats.$[expired].lockExpiresAt': null,
-      },
-      $pull: {
-        gaLocks: { lockExpiresAt: { $lt: now } },
-      },
-    },
-    {
-      arrayFilters: [
+      await Show.updateOne(
+        { _id: showId },
         {
-          'expired.status': 'locked',
-          'expired.lockExpiresAt': { $lt: now },
+          $set: {
+            'seats.$[expired].status': 'available',
+            'seats.$[expired].lockedBy': null,
+            'seats.$[expired].lockExpiresAt': null,
+          },
+          $pull: {
+            gaLocks: { lockExpiresAt: { $lt: now } },
+          },
         },
-      ],
-    }
-  );
+        {
+          arrayFilters: [
+            {
+              'expired.status': 'locked',
+              'expired.lockExpiresAt': { $lt: now },
+            },
+          ],
+        }
+      );
 
-  const show = await Show.findById(showId)
-    .populate('eventId', 'title category durationMinutes posterUrl rating formats languages')
-    .populate('venueId', 'name city address screenName layoutConfig seatingMode zones')
-    .lean();
+      const show = await Show.findById(showId)
+        .populate('eventId', 'title category durationMinutes posterUrl rating formats languages')
+        .populate('venueId', 'name city address screenName layoutConfig seatingMode zones')
+        .lean();
 
-  if (!show) {
-    throw new AppError('Showtime not found', 404);
-  }
-  if (show.isCancelled) {
-    throw new AppError('This showtime was cancelled by the venue.', 400);
-  }
+      if (!show) {
+        throw new AppError('Showtime not found', 404);
+      }
+      if (show.isCancelled) {
+        throw new AppError('This showtime was cancelled by the venue.', 400);
+      }
 
-  const pricingMeta = resolveShowPricingContext(show, now);
-  const dynamicSeats = (show.seats || []).map((seat) => {
-    const computed = computeDynamicSeatPrice({
-      basePrice: seat.price,
-      context: pricingMeta,
-    });
-    return {
-      ...seat,
-      basePrice: computed.basePrice,
-      price: computed.effectivePrice,
-    };
-  });
+      const pricingMeta = resolveShowPricingContext(show, now);
+      const dynamicSeats = (show.seats || []).map((seat) => {
+        const computed = computeDynamicSeatPrice({
+          basePrice: seat.price,
+          context: pricingMeta,
+        });
+        return {
+          ...seat,
+          basePrice: computed.basePrice,
+          price: computed.effectivePrice,
+        };
+      });
 
-  const dynamicZones = (show.zones || []).map((zone) => {
-    const avail = computeZoneAvailability({ zone, gaLocks: show.gaLocks || [], now });
-    const computed = computeDynamicSeatPrice({
-      basePrice: zone.price,
-      context: pricingMeta,
-    });
-    return {
-      ...zone,
-      basePrice: computed.basePrice,
-      price: computed.effectivePrice,
-      ...avail,
-    };
-  });
+      const dynamicZones = (show.zones || []).map((zone) => {
+        const avail = computeZoneAvailability({ zone, gaLocks: show.gaLocks || [], now });
+        const computed = computeDynamicSeatPrice({
+          basePrice: zone.price,
+          context: pricingMeta,
+        });
+        return {
+          ...zone,
+          basePrice: computed.basePrice,
+          price: computed.effectivePrice,
+          ...avail,
+        };
+      });
 
-  return {
-    show: {
-      _id: show._id,
-      startTime: show.startTime,
-      city: show.city,
-      format: show.format,
-      language: show.language,
-      seatingMode: show.seatingMode || 'seated',
-      pricingMeta,
-      event: show.eventId,
-      venue: show.venueId,
-      zones: dynamicZones,
-      seats: dynamicSeats,
+      return {
+        show: {
+          _id: show._id,
+          startTime: show.startTime,
+          city: show.city,
+          format: show.format,
+          language: show.language,
+          seatingMode: show.seatingMode || 'seated',
+          pricingMeta,
+          event: show.eventId,
+          venue: show.venueId,
+          zones: dynamicZones,
+          seats: dynamicSeats,
+        },
+      };
     },
-  };
+  });
+
+  return data;
 }
 
 /**
  * List verified attendee reviews for an event.
  */
 export async function getEventReviews(eventId) {
-  const reviews = await Review.find({ eventId }).sort({ createdAt: -1 }).limit(50).lean();
-  const totalReviews = reviews.length;
-  const averageRating =
-    totalReviews > 0
-      ? Number(
-          (reviews.reduce((sum, r) => sum + Number(r.rating), 0) / totalReviews).toFixed(1)
-        )
-      : null;
+  const { data } = await getOrSetCache({
+    key: `events:reviews:${String(eventId)}`,
+    ttlSeconds: 300,
+    jitterSeconds: 60,
+    loader: async () => {
+      const reviews = await Review.find({ eventId }).sort({ createdAt: -1 }).limit(50).lean();
+      const totalReviews = reviews.length;
+      const averageRating =
+        totalReviews > 0
+          ? Number(
+              (reviews.reduce((sum, r) => sum + Number(r.rating), 0) / totalReviews).toFixed(1)
+            )
+          : null;
 
-  return { reviews, totalReviews, averageRating };
+      return { reviews, totalReviews, averageRating };
+    },
+  });
+
+  return data;
 }
 
 /**
@@ -468,6 +478,7 @@ export async function submitEventReview({ eventId, user, rating, comment }) {
     );
     await invalidateEventsCache();
   }
+  await deleteCacheKeys(`events:reviews:${String(eventId)}`);
 
   return review;
 }
@@ -693,6 +704,11 @@ export async function toggleFollowVenue({ venueId, userId }) {
     { new: true }
   ).select('favoriteVenues');
 
+  await Promise.all([
+    invalidateUserAuthCache(userId),
+    deleteCacheByPattern(`events:rec:${String(userId)}:*`),
+  ]);
+
   return {
     following: !alreadyFollowing,
     venueName: venue.name,
@@ -701,42 +717,52 @@ export async function toggleFollowVenue({ venueId, userId }) {
 }
 
 export async function getPersonalizedRecommendations({ userId, city }) {
-  const [user, pastBookings, { events }] = await Promise.all([
-    User.findById(userId).select('favoriteVenues favoriteGenres preferredCity').lean(),
-    Booking.find({ userId, paymentStatus: 'paid' })
-      .populate('eventId', 'genres')
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .lean(),
-    listEvents({ city: city || 'All' }),
-  ]);
+  const recKey = `events:rec:${String(userId)}:${(city || 'all').toLowerCase()}`;
+  const { data } = await getOrSetCache({
+    key: recKey,
+    ttlSeconds: 180,
+    jitterSeconds: 45,
+    loader: async () => {
+      const [user, pastBookings, { events }] = await Promise.all([
+        User.findById(userId).select('favoriteVenues favoriteGenres preferredCity').lean(),
+        Booking.find({ userId, paymentStatus: 'paid' })
+          .populate('eventId', 'genres')
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .lean(),
+        listEvents({ city: city || 'All' }),
+      ]);
 
-  const preferredGenresSet = new Set(user?.favoriteGenres || []);
-  for (const b of pastBookings) {
-    for (const g of b.eventId?.genres || []) {
-      preferredGenresSet.add(g);
-    }
-  }
+      const preferredGenresSet = new Set(user?.favoriteGenres || []);
+      for (const b of pastBookings) {
+        for (const g of b.eventId?.genres || []) {
+          preferredGenresSet.add(g);
+        }
+      }
 
-  const followedVenues = user?.favoriteVenues || [];
-  let followedEventIds = [];
-  if (followedVenues.length > 0) {
-    followedEventIds = await Show.distinct('eventId', {
-      venueId: { $in: followedVenues },
-      startTime: { $gte: new Date() },
-      isCancelled: { $ne: true },
-    });
-  }
+      const followedVenues = user?.favoriteVenues || [];
+      let followedEventIds = [];
+      if (followedVenues.length > 0) {
+        followedEventIds = await Show.distinct('eventId', {
+          venueId: { $in: followedVenues },
+          startTime: { $gte: new Date() },
+          isCancelled: { $ne: true },
+        });
+      }
 
-  const ranked = scoreRecommendedEvents({
-    events,
-    preferredGenres: Array.from(preferredGenresSet),
-    followedEventIds,
+      const ranked = scoreRecommendedEvents({
+        events,
+        preferredGenres: Array.from(preferredGenresSet),
+        followedEventIds,
+      });
+
+      return {
+        events: ranked.slice(0, 10),
+        preferredGenres: Array.from(preferredGenresSet),
+        followedVenueCount: followedVenues.length,
+      };
+    },
   });
 
-  return {
-    events: ranked.slice(0, 10),
-    preferredGenres: Array.from(preferredGenresSet),
-    followedVenueCount: followedVenues.length,
-  };
+  return data;
 }

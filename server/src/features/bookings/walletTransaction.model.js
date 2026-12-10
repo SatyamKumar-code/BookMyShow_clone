@@ -15,7 +15,7 @@ const walletTransactionSchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ['refund_credit', 'booking_payment', 'admin_adjustment', 'topup', 'referral_bonus'],
+      enum: ['refund_credit', 'booking_payment', 'admin_adjustment', 'topup', 'referral_bonus', 'resale_payout'],
       required: true,
     },
     amount: {

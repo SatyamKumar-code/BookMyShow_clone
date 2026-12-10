@@ -98,6 +98,36 @@ const showSchema = new mongoose.Schema(
       surgeMultiplierPercent: { type: Number, default: 15 },
       weekendSurgePercent: { type: Number, default: 10 },
     },
+    seatingMode: {
+      type: String,
+      enum: ['seated', 'general_admission'],
+      default: 'seated',
+    },
+    zones: {
+      type: [
+        {
+          zoneId: { type: String, required: true, uppercase: true, trim: true },
+          name: { type: String, required: true, trim: true },
+          price: { type: Number, required: true },
+          totalCapacity: { type: Number, required: true, min: 1 },
+          bookedCount: { type: Number, default: 0, min: 0 },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
+    gaLocks: {
+      type: [
+        {
+          userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+          zoneId: { type: String, required: true, uppercase: true },
+          quantity: { type: Number, required: true, min: 1 },
+          lockExpiresAt: { type: Date, required: true },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
     seats: {
       type: [seatSubSchema],
       default: [],
@@ -155,6 +185,19 @@ export function generateSeatsFromLayout(layoutConfig) {
   }
 
   return seats;
+}
+
+/**
+ * Initialize Show standing-zone inventory buckets from a Venue zones config.
+ */
+export function generateZonesFromLayout(zones = []) {
+  return (zones || []).map((z) => ({
+    zoneId: String(z.zoneId || z.name || 'GA').trim().toUpperCase(),
+    name: String(z.name || 'General Admission').trim(),
+    price: Number(z.price) || 499,
+    totalCapacity: Math.max(1, Number(z.capacity ?? z.totalCapacity) || 100),
+    bookedCount: 0,
+  }));
 }
 
 export const Show = mongoose.model('Show', showSchema);

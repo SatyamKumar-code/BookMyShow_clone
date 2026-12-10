@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Film, Star, Zap } from 'lucide-react';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { formatDuration, formatVotes } from '../../../shared/utils/formatters.js';
+import { eventsApi } from '../api/eventsApi.js';
 import { EventCard } from '../components/EventCard.jsx';
 import { EventCarousel } from '../components/EventCarousel.jsx';
 import { EventFilters } from '../components/EventFilters.jsx';
@@ -10,13 +12,14 @@ import { useEventsQuery } from '../hooks/useEvents.js';
 
 export function HomePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { selectedCity } = useAuth();
+  const { selectedCity, isAuthenticated, user } = useAuth();
 
   const urlCategory = searchParams.get('category') || 'All';
   const urlSearch = searchParams.get('search') || '';
 
   const [category, setCategory] = useState(urlCategory);
   const [language, setLanguage] = useState('All');
+  const [format, setFormat] = useState('All');
   const [genre, setGenre] = useState('All');
   const [includeAllCities, setIncludeAllCities] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -31,11 +34,19 @@ export function HomePage() {
     city: effectiveCity,
     category,
     language,
+    format,
     genre,
     search: urlSearch,
   });
 
+  const recommendedQuery = useQuery({
+    queryKey: ['events', 'recommended', effectiveCity, user?.id],
+    queryFn: () => eventsApi.getRecommendedEvents(effectiveCity),
+    enabled: Boolean(isAuthenticated && user?.role === 'user'),
+  });
+
   const events = data?.events || [];
+  const recommendedEvents = recommendedQuery.data?.events || [];
   const cacheHit = data?.cacheHit;
 
   const featuredEvents = useMemo(() => {
@@ -56,15 +67,24 @@ export function HomePage() {
   }, [featuredEvents.length]);
 
   const isFiltered =
-    category !== 'All' || language !== 'All' || genre !== 'All' || Boolean(urlSearch);
+    category !== 'All' ||
+    language !== 'All' ||
+    format !== 'All' ||
+    genre !== 'All' ||
+    Boolean(urlSearch);
+
+  const comingSoonEvents = useMemo(
+    () => events.filter((e) => e.releaseStatus === 'coming_soon'),
+    [events]
+  );
 
   const movieEvents = useMemo(
-    () => events.filter((e) => e.category === 'Movie'),
+    () => events.filter((e) => e.category === 'Movie' && e.releaseStatus !== 'coming_soon'),
     [events]
   );
 
   const liveEvents = useMemo(
-    () => events.filter((e) => e.category !== 'Movie'),
+    () => events.filter((e) => e.category !== 'Movie' && e.releaseStatus !== 'coming_soon'),
     [events]
   );
 
@@ -82,6 +102,7 @@ export function HomePage() {
   function handleResetFilters() {
     setCategory('All');
     setLanguage('All');
+    setFormat('All');
     setGenre('All');
     setSearchParams({});
   }
@@ -199,9 +220,11 @@ export function HomePage() {
         <EventFilters
           category={category}
           language={language}
+          format={format}
           genre={genre}
           onCategoryChange={handleCategoryChange}
           onLanguageChange={setLanguage}
+          onFormatChange={setFormat}
           onGenreChange={setGenre}
           onReset={handleResetFilters}
         />
@@ -273,6 +296,22 @@ export function HomePage() {
               </section>
             ) : (
               <div className="space-y-10">
+                {recommendedEvents.length > 0 && (
+                  <EventCarousel
+                    title="Recommended For You"
+                    subtitle={
+                      recommendedQuery.data?.followedVenueCount > 0 ||
+                      recommendedQuery.data?.preferredGenres?.length > 0
+                        ? `Tailored from your ${
+                            recommendedQuery.data?.followedVenueCount || 0
+                          } followed cinema(s) & favorite genres`
+                        : `Top-rated picks for you in ${effectiveCity}`
+                    }
+                    events={recommendedEvents}
+                    onSeeAll={() => handleCategoryChange('All')}
+                  />
+                )}
+
                 <EventCarousel
                   title="Recommended Movies"
                   subtitle={`Now playing in ${effectiveCity}`}
@@ -286,6 +325,14 @@ export function HomePage() {
                   events={liveEvents}
                   onSeeAll={() => handleCategoryChange('Concert')}
                 />
+
+                {comingSoonEvents.length > 0 && (
+                  <EventCarousel
+                    title="Coming Soon · Booking Alerts"
+                    subtitle="Tap Notify Me to get instant alerts as soon as tickets open"
+                    events={comingSoonEvents}
+                  />
+                )}
               </div>
             )}
           </>

@@ -84,7 +84,11 @@ BookMyShow/
 │       │       │   ├── GiftCardsPanel.jsx    # Purchase ₹250–₹10,000 E-Vouchers & view balances
 │       │       │   ├── SuperstarPassPanel.jsx # Monthly/Quarterly 0% fee pass membership
 │       │       │   ├── RescheduleModal.jsx   # >=2h pre-showtime show/seat exchange modal
-│       │       │   └── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
+│       │       │   ├── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
+│       │       │   ├── CorporateBulkModal.jsx # B2B corporate bulk seat inquiry modal
+│       │       │   ├── TransferTicketModal.jsx # P2P ticket ownership transfer modal
+│       │       │   ├── ConcessionOrderModal.jsx # Post-booking F&B pickup/seat delivery modal
+│       │       │   └── SupportTicketsPanel.jsx # Customer support ticket submission & tracking
 │       │   └── admin/
 │       │       ├── api/adminApi.js
 │       │       ├── pages/
@@ -98,6 +102,8 @@ BookMyShow/
 │       │           ├── PromosAndSnacksPanel.jsx # Manage promo codes & F&B combo items
 │       │           ├── StaffManagementPanel.jsx # Create/transfer staff & daily scan report
 │       │           ├── SystemHealthPanel.jsx # Live DB/Redis ping, cache hit rate & jobs monitor
+│       │           ├── SupportDeskPanel.jsx  # Admin support desk triage & ticket resolution
+│       │           ├── CorporateRequestsPanel.jsx # B2B corporate inquiry review & quotation desk
 │       │           ├── BookingsTable.jsx     # Live bookings, lifecycle filters & CSV export
 │       │           └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
 │       │   └── staff/
@@ -106,6 +112,8 @@ BookMyShow/
 │       │       │   └── StaffDashboardPage.jsx # Gate scanner, my scans, 7-day schedule
 │       │       └── components/
 │       │           └── QrTicketScanner.jsx   # Camera/image QR, partial group check-in & chimes
+│       │       └── utils/
+│       │           └── offlineGateStore.js   # IndexedDB/localStorage offline manifest & sync queue
 │       │   └── notifications/
 │       │       └── components/
 │       │           └── NotificationBell.jsx  # Unread badge & persistent alerts dropdown
@@ -125,6 +133,7 @@ BookMyShow/
 │       │   └── redis.js                 # ioredis primary, pub, sub clients (TLS-ready)
 │       ├── middlewares/
 │       │   ├── errorHandler.js          # Centralized JSON error formatter
+│       │   ├── idempotency.js           # Redis/memory X-Idempotency-Key response cache & deduplicator
 │       │   └── rateLimiter.js           # Redis-backed sliding/fixed window limiter
 │       ├── jobs/
 │       │   ├── lockCleanup.js           # Periodic sweep releasing expired seat locks & missed-show sync
@@ -153,6 +162,11 @@ BookMyShow/
 │           │   ├── pass.service.js      # BMS Superstar Monthly/Quarterly Pass plans & waivers
 │           │   ├── splitSession.model.js # Group Split-Pay participant share ledger
 │           │   ├── splitPay.service.js  # Split-Pay seat allocation & Friend Pass HMAC tokens
+│           │   ├── corporateRequest.model.js # B2B corporate bulk inquiry ledger
+│           │   ├── corporate.service.js # B2B corporate bulk workflow & quote service
+│           │   ├── concessionOrder.model.js # Post-booking F&B concession orders & pickup PINs
+│           │   ├── concessions.service.js # Concession catalog validation & staff kitchen queue
+│           │   ├── gaZones.js           # General Admission standing zone capacity & pricing engine
 │           │   ├── walletTransaction.model.js # Instant BMS Wallet credit/debit ledger
 │           │   ├── promoCode.model.js   # Percentage/Flat promo codes
 │           │   ├── snackItem.model.js   # Multiplex F&B catalog
@@ -169,6 +183,11 @@ BookMyShow/
 │           ├── notifications/
 │           │   ├── notification.model.js # Persistent in-app alert ledger
 │           │   └── notifications.routes.js
+│           ├── support/
+│           │   ├── supportTicket.model.js # Customer support issue ledger
+│           │   ├── support.service.js   # Ticket creation, SLA triage & email resolution
+│           │   ├── support.controller.js
+│           │   └── support.routes.js
 │           └── admin/
 │               ├── auditLog.model.js    # Security audit trail for sensitive admin mutations
 │               ├── admin.controller.js
@@ -208,6 +227,8 @@ BookMyShow/
 | `referralRewarded` | `Boolean` (default `false`) | Ensures ₹100 bonus fires once on 1st booking |
 | `loyaltyPoints` | `Number` (default `0`) | 1 pt / ₹20 spent |
 | `loyaltyTier` | `String` (`'Silver'` \| `'Gold'` \| `'Platinum'`) | Auto-promoted tier badge |
+| `favoriteVenues` | `[ObjectId -> Venue]` | Followed venues receiving new-show alerts |
+| `favoriteGenres` | `[String]` | Learned/preferred genres for recommendations |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
 
 ### 2.2 `Event` (`server/src/features/events/event.model.js`)
@@ -224,6 +245,9 @@ BookMyShow/
 | `censorRating` | `String` (`'U'` \| `'UA'` \| `'UA 13+'` \| `'UA 16+'` \| `'A'` \| `'S'`) | Censor board certificate badge |
 | `castCrew` | `[{ name, role }]` | Cast & crew showcase credits |
 | `releaseDate` | `Date` | Used for sorting |
+| `releaseStatus` | `String` (`'now_showing'` \| `'coming_soon'`) | Enables pre-release Coming Soon waitlist alerts |
+| `releaseSubscribersCount` | `Number` (default `0`) | Count of fans waiting for bookings to open |
+| `releaseSubscribers` | `[ObjectId]` (`select: false`) | Customers alerted when bookings open |
 | `rating` | `Number` (0–10, default `8.5`) | Displayed on 2:3 card badge |
 | `votesCount` | `Number` (default `0`) | e.g., `12.4K votes` |
 | `posterUrl` | `String` (required) | 2:3 portrait poster |
@@ -243,6 +267,8 @@ BookMyShow/
 | `address` | `String` | Street & locality |
 | `screenName` | `String` | e.g., `Audi 1 (IMAX)` |
 | `amenities` | `[String]` | e.g., `['Dolby Atmos', 'Wheelchair Accessible', 'Food Court']` |
+| `seatingMode` | `String` (`'seated'` \| `'general_admission'`) | Multiplex auditorium grid vs standing concert/arena zones |
+| `zones` | `[{ zoneId, name, price, capacity }]` | Standing capacity zone templates for GA venues |
 | `layoutConfig` | `Object` | Template: `rows`, `cols`, `aisles: [Number]`, `tiers: [{ name, rows, price }]` |
 
 ### 2.4 `Show` (`server/src/features/events/show.model.js`)
@@ -259,6 +285,9 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `isCancelled` | `Boolean` (default `false`) | Emergency show cancellation flag |
 | `cancelReason` | `String` | Admin cancellation note |
 | `cancelledAt` | `Date` | Timestamp of venue cancellation |
+| `seatingMode` | `String` (`'seated'` \| `'general_admission'`) | Show inventory mode inherited from venue |
+| `zones` | `[{ zoneId, name, price, totalCapacity, bookedCount }]` | Live capacity buckets for GA concerts & sports |
+| `gaLocks` | `[{ userId, zoneId, quantity, lockExpiresAt }]` | 5-minute active capacity holds in GA mode |
 | `seats` | `[SeatSubSchema]` | Embedded seat array (see below) |
 
 **`SeatSubSchema`:**
@@ -289,6 +318,9 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `eventId` | `ObjectId` (ref `'Event'`) | Snapshot reference |
 | `venueId` | `ObjectId` (ref `'Venue'`) | Snapshot reference |
 | `seats` | `[{ seatId, tier, price }]` | Booked seats |
+| `seatingMode` | `String` (`'seated'` \| `'general_admission'`) | Booking ticket mode |
+| `gaItems` | `[{ zoneId, name, quantity, unitPrice }]` | Booked GA standing zone breakdown |
+| `totalHeadcount` | `Number` | Total attendees across seats or GA zones |
 | `promoCode` | `String` | Applied uppercase promo code |
 | `discountAmount` | `Number` | Promo discount deducted before convenience fee |
 | `snacks` | `[{ snackId, name, price, quantity }]` | Pre-ordered F&B combos |
@@ -301,11 +333,16 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `walletAmountUsed` | `Number` | Instant BMS Wallet credit applied at checkout |
 | `giftCardCode` | `String` | Applied BMS Gift Card code (uppercase) |
 | `giftCardAmountUsed` | `Number` | Gift Card balance applied at checkout (restored on cancel) |
+| `customerGstin` | `String` | Optional 15-char B2B GSTIN printed on GST Tax Invoice |
+| `companyName` | `String` | Optional corporate entity name for B2B Tax Invoice |
 | `paymentStatus` | `String` (`'pending'` \| `'paid'` \| `'failed'` \| `'refunded'`) | Payment lifecycle |
 | `razorpayOrderId` | `String` | Razorpay test order ID |
 | `razorpayPaymentId` | `String` | Razorpay payment ID |
 | `qrCodeDataUrl` | `String` | Base64 PNG generated via `qrcode` |
 | `qrSignature` | `String` | HMAC SHA-256 signature binding bookingCode, seats & showTime |
+| `qrNonce` | `String` | Rotated cryptographic salt invalidating pre-transfer QR screenshots |
+| `transferredFromUserId` / `transferredAt` | `ObjectId` / `Date` | Audit trail for P2P ticket ownership transfers |
+| `resaleStatus` / `resalePrice` | `String` / `Number` | Official zero-markup sold-out resale state (`'none'` \| `'listed'` \| `'sold'`) |
 | `paymentMethod` | `String` (`'upi'` \| `'card'` \| `'netbanking'` \| `'wallet'` \| `'razorpay'` \| `'gift_card'`) | Original payment rail |
 | `paymentMethodLabel` | `String` | Human-readable source label for refund receipts |
 | `cancellationFee` | `Number` | 20% ticket cancellation charge retained |
@@ -349,6 +386,38 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `totalAmount` | `Number` | Sum of seat fares + convenience fee |
 | `status` | `String` (`'open'` \| `'completed'` \| `'expired'`) | Group payment lifecycle |
 | `bookingCode` | `String` | Generated `Booking.bookingCode` once all shares settle |
+
+### 2.8 `CorporateRequest`
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `userId` | `ObjectId -> User` | Requesting customer |
+| `eventId` | `ObjectId -> Event` | Target event for bulk group inquiry |
+| `companyName` / `gstin` | `String` | Corporate entity & optional 15-char GSTIN |
+| `seatCount` / `preferredTier` | `Number` / `String` | Requested seat volume & category |
+| `status` | `String` (`'pending'` \| `'quoted'` \| `'approved'` \| `'rejected'`) | Admin review status |
+| `quotedTotal` / `adminNotes` | `Number` / `String` | Admin quote & response details |
+
+### 2.9 `SupportTicket`
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `ticketCode` | `String` (Unique) | e.g., `SUP-...` |
+| `userId` | `ObjectId -> User` | Customer who raised the issue |
+| `bookingCode` | `String` | Optional linked booking code |
+| `category` | `String` (`'payment'` \| `'refund'` \| `'qr_entry'` \| `'reschedule'` \| `'other'`) | Issue domain |
+| `subject` / `message` | `String` | Customer description |
+| `status` | `String` (`'open'` \| `'in_progress'` \| `'resolved'` \| `'closed'`) | Triage lifecycle |
+| `adminResolution` / `resolvedAt` | `String` / `Date` | Resolution note & completion timestamp |
+
+### 2.10 `ConcessionOrder` (`server/src/features/bookings/concessionOrder.model.js`)
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `orderCode` | `String` (Unique) | e.g., `FNB-2026-...` |
+| `bookingId` / `bookingCode` | `ObjectId` / `String` | Linked confirmed booking |
+| `showId` / `venueId` / `userId` | `ObjectId` | Venue-scoped kitchen prep & customer owner |
+| `items` / `totalAmount` | `[Object]` / `Number` | Authoritative DB-priced snack items |
+| `deliveryMode` / `seatLabel` | `String` | `'counter_pickup'` \| `'in_seat'` |
+| `pickupPin` | `String` | 4-digit express handover PIN |
+| `status` | `String` (`'preparing'` \| `'ready'` \| `'delivered'` \| `'cancelled'`) | Live kitchen queue state |
 
 ---
 
@@ -397,7 +466,11 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `POST` | `/api/events/:id/reviews` | Customer (`checked_in` / `partially_checked_in`) | Submit or update verified attendee rating & review |
 | `GET` | `/api/events/:id/interested` | Customer (`!admin/staff`) | Check user's Interested watchlist state & count |
 | `POST` | `/api/events/:id/interested` | Customer (`!admin/staff`) | Toggle Interested 👍 watchlist & invalidate event cache |
+| `GET` | `/api/events/:id/notify-release` | Customer (`!admin/staff`) | Check subscription state for Coming Soon booking-open alerts |
+| `POST` | `/api/events/:id/notify-release` | Customer (`!admin/staff`) | Toggle pre-release Coming Soon booking-open alert |
 | `POST` | `/api/events/shows/:showId/waitlist` | Customer (`!admin/staff`) | Join sold-out show waitlist for automated seat-opening email alerts |
+| `GET` | `/api/events/recommended` | Customer (`!admin/staff`) | Personalized recommendations scored via followed venues, genres & booking history |
+| `POST` | `/api/events/venues/:venueId/follow` | Customer (`!admin/staff`) | Toggle venue follow for new-show alerts & recommendation weighting |
 
 ### Notifications (`/api/notifications`)
 | Method | Endpoint | Access | Description |
@@ -410,7 +483,8 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/bookings/webhook/razorpay` | Razorpay S2S (`X-Razorpay-Signature`) | Constant-time HMAC SHA-256 verified idempotent `payment.captured` recovery |
-| `POST` | `/api/bookings/lock` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 seats for 5 minutes; broadcast via Socket.io |
+| `POST` | `/api/bookings/lock` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 seats (`10` concurrent active cap across shows) for 5m |
+| `POST` | `/api/bookings/lock-zones` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 General Admission standing passes for 5 minutes |
 | `POST` | `/api/bookings/unlock` | Customer (`!admin`) | Release user's own locked seats early; broadcast via Socket.io |
 | `GET` | `/api/bookings/snacks` | Customer (`!admin`) | List active F&B combos & snacks catalog |
 | `GET` | `/api/bookings/wallet` | Customer (`!admin`) | Fetch BMS Wallet balance, loyalty tier/points, referral code & ledger |
@@ -429,8 +503,23 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `GET` | `/api/bookings/:bookingCode/friend-pass/:seatId` | HMAC Token / Owner | View read-only individual Friend Seat M-Ticket pass |
 | `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime` (restoring Gift Card balance + 20% fee original OR 0% fee Wallet) |
 | `POST` | `/api/bookings/:bookingCode/reschedule` | Customer (`!admin`, Rate-Limited) | Swap showtime/seats (`>=2h` before show) with atomic waitlist alert & fare diff settlement |
+| `POST` | `/api/bookings/:bookingCode/transfer` | Customer (`!admin`, Rate-Limited) | P2P ticket ownership transfer rotating `qrNonce` (`>=2h` cutoff) |
+| `POST` | `/api/bookings/:bookingCode/resale/list` | Customer (`!admin`, Rate-Limited) | List sold-out booking at 100% face value & notify waitlist |
+| `POST` | `/api/bookings/:bookingCode/resale/cancel` | Customer (`!admin`, Rate-Limited) | Delist booking from official face-value resale |
+| `GET` | `/api/bookings/shows/:showId/resale` | Public | List active face-value resale tickets on a sold-out show |
+| `POST` | `/api/bookings/shows/:showId/resale/claim` | Customer (`!admin`, Rate-Limited) | Atomically claim resale ticket (100% seller Wallet payout + rotated buyer QR) |
+| `GET` | `/api/bookings/:bookingCode/concessions` | User / Admin | List post-booking concession orders & 4-digit pickup PINs |
+| `POST` | `/api/bookings/:bookingCode/concessions` | Customer (`!admin`, Rate-Limited) | Place post-booking F&B counter pickup or in-seat order |
+| `GET` | `/api/bookings/corporate-request/my` | Customer (`!admin`) | List authenticated user's B2B corporate bulk inquiries |
+| `POST` | `/api/bookings/corporate-request` | Customer (`!admin`, Rate-Limited) | Submit corporate bulk seat & GSTIN quotation request |
 | `GET` | `/api/bookings/my` | Customer (`!admin`) | List bookings grouped by lifecycle (`upcoming`, `past`, `cancelled`) |
 | `GET` | `/api/bookings/:bookingCode` | User / Admin | Fetch single ticket detail (owner or admin only) |
+
+### Support (`/api/support`)
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/support/my` | Customer (`!admin/staff`) | List authenticated user's support tickets |
+| `POST` | `/api/support` | Customer (`!admin/staff`) | Create support ticket linked optionally to `bookingCode` |
 
 ### Admin (`/api/admin`)
 | Method | Endpoint | Access | Description |
@@ -463,13 +552,21 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `PATCH` | `/api/admin/staff/:id/password` | Admin | Reset Gate Staff password |
 | `PATCH` | `/api/admin/staff/:id/status` | Admin | Activate or deactivate Staff account |
 | `GET` | `/api/admin/staff-scans?date=YYYY-MM-DD` | Admin | Daily per-Staff/Admin scan report & missed-show counts (supports `?venueId=...`) |
+| `GET` | `/api/admin/support` | Admin | List all customer support tickets (supports `?status=...`) |
+| `PATCH` | `/api/admin/support/:id/resolve` | Admin | Update support ticket status/resolution & send email notice |
+| `GET` | `/api/admin/corporate-requests` | Admin | List corporate bulk requests (supports `?status=...`) |
+| `PATCH` | `/api/admin/corporate-requests/:id` | Admin | Update corporate quote status, quoted total & admin notes |
 
 ### Staff & QR Entry (`/api/staff`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/staff/scan` | Staff / Admin | Atomic QR validation enforcing `WRONG_VENUE` guard + `[startTime - 30m, startTime + duration/2]` |
+| `GET` | `/api/staff/manifest/:showId` | Staff / Admin | Download HMAC-signed offline gate QR manifest for a venue-authorized show |
+| `POST` | `/api/staff/sync-offline` | Staff / Admin | Batch-sync offline gate scans with idempotent duplicate detection |
 | `GET` | `/api/staff/my-scans?date=YYYY-MM-DD` | Staff / Admin | Personal daily scan count & verified entry log (venue-scoped for Staff) |
 | `GET` | `/api/staff/upcoming-7days` | Staff / Admin | Read-only next 7 days booked seat counts (strictly `assignedVenueId` for Staff) |
+| `GET` | `/api/staff/concessions` | Staff / Admin | Venue-scoped kitchen prep queue of post-booking F&B concession orders |
+| `PATCH` | `/api/staff/concessions/:id/status` | Staff / Admin | Transition concession order (`preparing` -> `ready` -> `delivered`) & alert customer |
 
 ### System Health (`/api/health`)
 | Method | Endpoint | Access | Description |

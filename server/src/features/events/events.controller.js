@@ -1,23 +1,29 @@
 import {
   getEventById,
   getEventInterestedStatus,
+  getEventReleaseNotifyStatus,
   getEventReviews,
+  getPersonalizedRecommendations,
   getShowSeats,
   getShowsForEvent,
   joinShowWaitlist,
   listEvents,
   submitEventReview,
   toggleEventInterested,
+  toggleEventReleaseNotify,
+  toggleFollowVenue,
 } from './events.service.js';
 
 export async function getEvents(req, res, next) {
   try {
-    const { city, category, genre, language, search } = req.query;
+    const { city, category, genre, language, format, releaseStatus, search } = req.query;
     const { events, cacheHit } = await listEvents({
       city,
       category,
       genre,
       language,
+      format,
+      releaseStatus,
       search,
     });
     res.setHeader('X-Cache', cacheHit ? 'HIT' : 'MISS');
@@ -118,6 +124,54 @@ export async function postToggleInterested(req, res, next) {
     const data = await toggleEventInterested({
       eventId: req.params.id,
       userId: req.user.id,
+    });
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReleaseNotifyStatus(req, res, next) {
+  try {
+    const data = await getEventReleaseNotifyStatus({
+      eventId: req.params.id,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postToggleReleaseNotify(req, res, next) {
+  try {
+    const data = await toggleEventReleaseNotify({
+      eventId: req.params.id,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postToggleFollowVenue(req, res, next) {
+  try {
+    const data = await toggleFollowVenue({
+      venueId: req.params.venueId,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, ...data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getRecommendedEvents(req, res, next) {
+  try {
+    const data = await getPersonalizedRecommendations({
+      userId: req.user.id,
+      city: req.query?.city,
     });
     res.status(200).json({ success: true, ...data });
   } catch (err) {

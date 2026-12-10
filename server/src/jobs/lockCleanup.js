@@ -3,6 +3,7 @@ import { recordJobRun } from '../config/metrics.js';
 import { Show } from '../features/events/show.model.js';
 import { emitSeatUnlocked } from '../features/bookings/bookings.socket.js';
 import { syncMissedBookingsForExpiredHalftime } from '../features/bookings/entryWindow.js';
+import { cleanupExpiredPendingOrders } from '../features/bookings/bookings.service.js';
 
 const CLEANUP_INTERVAL_MS = 30_000;
 
@@ -13,6 +14,7 @@ export async function releaseExpiredSeatLocks(io) {
   if (mongoose.connection.readyState !== 1) return;
 
   const now = new Date();
+  let totalReleased = 0;
   const showsWithExpired = await Show.find(
     {
       seats: {
@@ -55,6 +57,15 @@ export async function releaseExpiredSeatLocks(io) {
     totalReleased += expiredSeatIds.length;
     emitSeatUnlocked(io, show._id.toString(), { seatIds: expiredSeatIds });
   }
+
+  await Show.updateMany(
+    {
+      seatingMode: 'general_admission',
+      gaLocks: { $elemMatch: { lockExpiresAt: { $lt: now } } },
+    },
+    { $pull: { gaLocks: { lockExpiresAt: { $lt: now } } } }
+  );
+
   return totalReleased;
 }
 
@@ -71,6 +82,12 @@ export function startLockCleanupJob(io) {
       .catch((err) => {
         recordJobRun('missedShowSync', 0, err.message);
         console.error('[MissedShowSync] Sweep failed:', err.message);
+      });
+    cleanupExpiredPendingOrders()
+      .then((count) => recordJobRun('pendingOrderSweeper', count || 0))
+      .catch((err) => {
+        recordJobRun('pendingOrderSweeper', 0, err.message);
+        console.error('[PendingOrderSweeper] Sweep failed:', err.message);
       });
   }, CLEANUP_INTERVAL_MS);
 

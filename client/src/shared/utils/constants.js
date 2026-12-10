@@ -25,7 +25,7 @@ export const GENRES = [
   'Cricket',
 ];
 
-export const FORMATS = ['2D', '3D', 'IMAX 2D', 'IMAX 3D', '4DX', 'Live'];
+export const FORMATS = ['2D', '3D', 'IMAX 2D', 'IMAX 3D', '4DX', 'Dolby Atmos', 'Live'];
 
 export const CENSOR_RATINGS = ['U', 'UA', 'UA 13+', 'UA 16+', 'A', 'S'];
 

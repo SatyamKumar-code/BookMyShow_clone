@@ -63,6 +63,23 @@ const eventSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    releaseStatus: {
+      type: String,
+      enum: ['now_showing', 'coming_soon'],
+      default: 'now_showing',
+      index: true,
+    },
+    releaseSubscribersCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    releaseSubscribers: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'User',
+      default: [],
+      select: false,
+    },
     rating: {
       type: Number,
       default: 8.5,

@@ -24,6 +24,16 @@ const tierSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const gaZoneConfigSchema = new mongoose.Schema(
+  {
+    zoneId: { type: String, required: true, uppercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    price: { type: Number, required: true, min: [50, 'Ticket price must be at least 50 INR'] },
+    capacity: { type: Number, required: true, min: [10, 'Zone capacity must be at least 10'] },
+  },
+  { _id: false }
+);
+
 const venueSchema = new mongoose.Schema(
   {
     name: {
@@ -51,17 +61,24 @@ const venueSchema = new mongoose.Schema(
       type: [String],
       default: ['M-Ticket', 'Food Court'],
     },
+    seatingMode: {
+      type: String,
+      enum: ['seated', 'general_admission'],
+      default: 'seated',
+    },
+    zones: {
+      type: [gaZoneConfigSchema],
+      default: [],
+    },
     layoutConfig: {
       rows: {
         type: Number,
-        required: true,
         min: 1,
         max: 20,
         default: 8,
       },
       cols: {
         type: Number,
-        required: true,
         min: 4,
         max: 24,
         default: 12,
@@ -72,7 +89,7 @@ const venueSchema = new mongoose.Schema(
       },
       tiers: {
         type: [tierSchema],
-        required: true,
+        default: [],
       },
     },
   },

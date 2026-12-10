@@ -36,6 +36,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
   const [selectedLanguages, setSelectedLanguages] = useState(['English', 'Hindi']);
   const [selectedFormats, setSelectedFormats] = useState(['2D']);
   const [selectedCities, setSelectedCities] = useState(['Mumbai']);
+  const [releaseStatus, setReleaseStatus] = useState('now_showing');
   const [isFeatured, setIsFeatured] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -55,6 +56,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
       setSelectedLanguages(initialEvent.languages || ['English']);
       setSelectedFormats(initialEvent.formats || ['2D']);
       setSelectedCities(initialEvent.cities || []);
+      setReleaseStatus(initialEvent.releaseStatus || 'now_showing');
       setIsFeatured(Boolean(initialEvent.isFeatured));
     } else {
       setTitle('');
@@ -73,6 +75,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
       setSelectedLanguages(['Hindi', 'English']);
       setSelectedFormats(['2D', 'IMAX 2D']);
       setSelectedCities(['Mumbai']);
+      setReleaseStatus('now_showing');
       setIsFeatured(false);
     }
     setErrorMsg('');
@@ -103,6 +106,7 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
         languages: selectedLanguages,
         formats: selectedFormats,
         cities: selectedCities,
+        releaseStatus,
         isFeatured,
       });
       onClose();
@@ -240,6 +244,18 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
                     {cert}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">Release Status</label>
+              <select
+                value={releaseStatus}
+                onChange={(e) => setReleaseStatus(e.target.value)}
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="now_showing">Now Showing (Bookings Open)</option>
+                <option value="coming_soon">Coming Soon (Notify Subscribers)</option>
               </select>
             </div>
 

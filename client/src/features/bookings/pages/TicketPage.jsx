@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Ban, CalendarPlus, CheckCircle2, Clock, FileText, LayoutDashboard, MapPin, Printer, Share2, Ticket, X } from 'lucide-react';
+import { ArrowRightLeft, Ban, CalendarPlus, CheckCircle2, Clock, Coffee, FileText, LayoutDashboard, LifeBuoy, MapPin, Printer, Send, Share2, Tag, Ticket, X } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { buildTicketIcsContent } from '../../../shared/utils/calendarPass.js';
@@ -10,7 +10,9 @@ import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { bookingsApi } from '../api/bookingsApi.js';
 import { CancelBookingModal } from '../components/CancelBookingModal.jsx';
+import { ConcessionOrderModal } from '../components/ConcessionOrderModal.jsx';
 import { RescheduleModal } from '../components/RescheduleModal.jsx';
+import { TransferTicketModal } from '../components/TransferTicketModal.jsx';
 
 export function TicketPage() {
   const { bookingCode } = useParams();
@@ -19,12 +21,20 @@ export function TicketPage() {
   const { showToast } = useToast();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [concessionOpen, setConcessionOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   const { data: booking, isLoading, isError, error } = useQuery({
     queryKey: queryKeys.bookingDetail(bookingCode),
     queryFn: () => bookingsApi.getBookingByCode(bookingCode),
     enabled: Boolean(bookingCode),
+  });
+
+  const concessionsQuery = useQuery({
+    queryKey: ['bookings', bookingCode, 'concessions'],
+    queryFn: () => bookingsApi.getBookingConcessions(bookingCode),
+    enabled: Boolean(bookingCode && booking?.paymentStatus === 'paid'),
   });
 
   const cancelMutation = useMutation({
@@ -57,6 +67,55 @@ export function TicketPage() {
     },
     onError: (err) => showToast(err.message, 'error'),
   });
+
+  const transferMutation = useMutation({
+    mutationFn: bookingsApi.transferBooking,
+    onSuccess: (res) => {
+      setTransferOpen(false);
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast(
+        `Ticket ${res.bookingCode} transferred to ${res.recipientEmail}. Previous QR invalidated.`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const listResaleMutation = useMutation({
+    mutationFn: bookingsApi.listForResale,
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookingDetail(bookingCode) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast(`Listed on Official Resale at ${formatCurrency(res.resalePrice)}.`, 'success');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const cancelResaleMutation = useMutation({
+    mutationFn: bookingsApi.cancelResaleListing,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookingDetail(bookingCode) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast('Ticket delisted from Official Resale.', 'info');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const concessionOrderMutation = useMutation({
+    mutationFn: bookingsApi.createConcessionOrder,
+    onSuccess: (res) => {
+      setConcessionOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['bookings', bookingCode, 'concessions'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'wallet'] });
+      showToast(
+        `Snacks ordered! Code ${res.order.orderCode} · Pickup PIN: ${res.order.pickupPin}`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const concessionOrders = concessionsQuery.data || [];
 
   if (isLoading) {
     return (
@@ -215,6 +274,42 @@ export function TicketPage() {
               </p>
             </div>
           )}
+
+          {concessionOrders.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs">
+              <p className="font-bold text-emerald-950">Post-Booking Concession Orders:</p>
+              {concessionOrders.map((ord) => (
+                <div
+                  key={ord.orderCode}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-200 bg-white px-2.5 py-2"
+                >
+                  <div>
+                    <p className="font-semibold text-bms-text">
+                      {ord.items.map((i) => `${i.name} × ${i.quantity}`).join(', ')}
+                    </p>
+                    <p className="text-[11px] text-bms-muted">
+                      {ord.orderCode} ·{' '}
+                      {ord.deliveryMode === 'in_seat'
+                        ? `Seat Delivery (${ord.seatLabel})`
+                        : 'Counter Pickup'}{' '}
+                      · PIN: <strong className="font-mono text-bms-text">{ord.pickupPin}</strong>
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      ord.status === 'ready'
+                        ? 'bg-emerald-600 text-white'
+                        : ord.status === 'delivered'
+                          ? 'bg-gray-200 text-gray-700'
+                          : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {ord.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* QR Code OR Refund Receipt Section */}
@@ -312,6 +407,23 @@ export function TicketPage() {
             >
               <FileText className="h-3.5 w-3.5 text-bms-slate" /> GST Invoice
             </button>
+            {!isAdmin && booking.paymentStatus === 'paid' && booking.entryStatus !== 'missed' && (
+              <button
+                type="button"
+                onClick={() => setConcessionOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <Coffee className="h-3.5 w-3.5 text-amber-600" /> Order Snacks
+              </button>
+            )}
+            {!isAdmin && (
+              <Link
+                to={`/bookings?tab=support&bookingCode=${booking.bookingCode}`}
+                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+              >
+                <LifeBuoy className="h-3.5 w-3.5 text-amber-600" /> Report Issue
+              </Link>
+            )}
             <button
               type="button"
               onClick={handleSharePass}
@@ -349,6 +461,38 @@ export function TicketPage() {
             className="inline-flex items-center gap-1.5 rounded-md border border-bms-slate bg-white px-4 py-2 text-xs font-semibold text-bms-slate hover:bg-gray-50"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" /> Reschedule
+          </button>
+        )}
+
+        {!isAdmin && booking.canTransfer && (
+          <button
+            type="button"
+            onClick={() => setTransferOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+          >
+            <Send className="h-3.5 w-3.5" /> Transfer
+          </button>
+        )}
+
+        {!isAdmin && booking.resaleStatus === 'listed' && (
+          <button
+            type="button"
+            onClick={() => cancelResaleMutation.mutate(booking.bookingCode)}
+            disabled={cancelResaleMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            <Tag className="h-3.5 w-3.5" /> Delist Resale
+          </button>
+        )}
+
+        {!isAdmin && booking.canListResale && (
+          <button
+            type="button"
+            onClick={() => listResaleMutation.mutate(booking.bookingCode)}
+            disabled={listResaleMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-white px-4 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+          >
+            <Tag className="h-3.5 w-3.5" /> List at Face Value
           </button>
         )}
 
@@ -394,6 +538,24 @@ export function TicketPage() {
           onClose={() => setRescheduleOpen(false)}
           onConfirm={rescheduleMutation.mutate}
           isSubmitting={rescheduleMutation.isPending}
+        />
+      )}
+
+      {!isAdmin && transferOpen && (
+        <TransferTicketModal
+          booking={booking}
+          onClose={() => setTransferOpen(false)}
+          onConfirm={transferMutation.mutate}
+          isSubmitting={transferMutation.isPending}
+        />
+      )}
+
+      {!isAdmin && concessionOpen && (
+        <ConcessionOrderModal
+          booking={booking}
+          onClose={() => setConcessionOpen(false)}
+          onConfirm={concessionOrderMutation.mutate}
+          isSubmitting={concessionOrderMutation.isPending}
         />
       )}
 
@@ -445,6 +607,12 @@ function GstInvoiceModal({ booking, onClose }) {
             Seats: <strong>{booking.seats?.map((s) => s.seatId).join(', ')}</strong> · Showtime:{' '}
             {formatShortDate(booking.showId?.startTime)} {formatShowTime(booking.showId?.startTime)}
           </p>
+          {(invoice.companyName || invoice.customerGstin) && (
+            <p className="border-t border-dashed border-gray-300 pt-1.5 text-[11px] font-semibold text-bms-slate">
+              B2B Buyer: {invoice.companyName || 'Corporate Customer'}
+              {invoice.customerGstin ? ` · GSTIN: ${invoice.customerGstin}` : ''}
+            </p>
+          )}
         </div>
 
         <div className="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200">

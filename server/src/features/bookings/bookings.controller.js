@@ -1,14 +1,20 @@
 import {
   cancelBooking,
+  cancelResaleListing,
+  claimResaleListing,
   createCheckoutOrder,
   getBookingByCode,
   getMyBookings,
   getMyWallet,
+  getResaleListingsForShow,
   handleRazorpayWebhook,
   listAvailableSnacks,
+  listTicketForResale,
   lockSeats,
+  lockZones,
   rescheduleBooking,
   topUpUserWallet,
+  transferTicketOwnership,
   unlockSeats,
   validatePromoCodeForOrder,
   verifyPaymentAndConfirmBooking,
@@ -19,6 +25,11 @@ import {
   validateGiftCardForOrder,
 } from './giftCards.service.js';
 import { getMyBmsPass, purchaseBmsPass } from './pass.service.js';
+import { createCorporateBulkRequest, listMyCorporateRequests } from './corporate.service.js';
+import {
+  createPostBookingConcessionOrder,
+  listBookingConcessionOrders,
+} from './concessions.service.js';
 import {
   getFriendSeatPass,
   getSplitSessionByCode,
@@ -32,6 +43,21 @@ export async function postLockSeats(req, res, next) {
     const result = await lockSeats({
       showId: req.body.showId,
       seatIds: req.body.seatIds,
+      userId: req.user.id,
+      io,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postLockZones(req, res, next) {
+  try {
+    const io = req.app.get('io');
+    const result = await lockZones({
+      showId: req.body.showId,
+      selections: req.body.selections,
       userId: req.user.id,
       io,
     });
@@ -87,6 +113,8 @@ export async function postCreateOrder(req, res, next) {
       useWallet: Boolean(req.body.useWallet),
       giftCardCode: req.body.giftCardCode,
       giftCardPin: req.body.giftCardPin,
+      customerGstin: req.body.customerGstin,
+      companyName: req.body.companyName,
       userId: req.user.id,
     });
     res.status(201).json({ success: true, ...result });
@@ -312,6 +340,122 @@ export async function getFriendPass(req, res, next) {
       requestingUser: req.user || null,
     });
     res.status(200).json({ success: true, friendPass: pass });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMyCorporateBulkRequests(req, res, next) {
+  try {
+    const requests = await listMyCorporateRequests(req.user.id);
+    res.status(200).json({ success: true, requests });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postCreateCorporateBulkRequest(req, res, next) {
+  try {
+    const requestDoc = await createCorporateBulkRequest({
+      userId: req.user.id,
+      showId: req.body?.showId,
+      seatsRequested: req.body?.seatsRequested,
+      companyName: req.body?.companyName,
+      customerGstin: req.body?.customerGstin,
+      contactEmail: req.body?.contactEmail || req.user.email,
+      notes: req.body?.notes,
+    });
+    res.status(201).json({ success: true, corporateRequest: requestDoc });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postTransferBooking(req, res, next) {
+  try {
+    const result = await transferTicketOwnership({
+      bookingCode: req.params.bookingCode,
+      senderUserId: req.user.id,
+      recipientEmail: req.body?.recipientEmail,
+    });
+    res.status(200).json({ success: true, transfer: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postListResale(req, res, next) {
+  try {
+    const result = await listTicketForResale({
+      bookingCode: req.params.bookingCode,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, listing: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postCancelResale(req, res, next) {
+  try {
+    const result = await cancelResaleListing({
+      bookingCode: req.params.bookingCode,
+      userId: req.user.id,
+    });
+    res.status(200).json({ success: true, listing: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getShowResaleListings(req, res, next) {
+  try {
+    const listings = await getResaleListingsForShow(req.params.showId);
+    res.status(200).json({ success: true, listings });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postClaimResaleListing(req, res, next) {
+  try {
+    const claim = await claimResaleListing({
+      showId: req.params.showId,
+      bookingCode: req.body?.bookingCode,
+      buyerUserId: req.user.id,
+      useWallet: Boolean(req.body?.useWallet),
+      paymentMethodLabel: req.body?.paymentMethodLabel,
+    });
+    res.status(200).json({ success: true, claim });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getBookingConcessions(req, res, next) {
+  try {
+    const orders = await listBookingConcessionOrders({
+      bookingCode: req.params.bookingCode,
+      userId: req.user.id,
+      isAdmin: req.user.role === 'admin',
+    });
+    res.status(200).json({ success: true, orders });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postCreateConcessionOrder(req, res, next) {
+  try {
+    const result = await createPostBookingConcessionOrder({
+      bookingCode: req.params.bookingCode,
+      userId: req.user.id,
+      items: req.body?.items,
+      deliveryMode: req.body?.deliveryMode,
+      seatLabel: req.body?.seatLabel,
+      useWallet: Boolean(req.body?.useWallet),
+    });
+    res.status(201).json({ success: true, ...result });
   } catch (err) {
     next(err);
   }

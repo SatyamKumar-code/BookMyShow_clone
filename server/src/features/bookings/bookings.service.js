@@ -15,6 +15,8 @@ import { WalletTransaction } from './walletTransaction.model.js';
 import { validateGiftCardForOrder } from './giftCards.service.js';
 import { formatBmsPassStatus } from './pass.service.js';
 import { signFriendPassToken } from './splitPay.service.js';
+import { validateIndianGstin } from './corporate.service.js';
+import { calculateGaSelectionSummary } from './gaZones.js';
 import { computeLoyaltyTier, generateReferralCode, User } from '../auth/auth.model.js';
 import { createInAppNotification } from '../notifications/notification.model.js';
 import { emitSeatBooked, emitSeatLocked, emitSeatUnlocked } from './bookings.socket.js';
@@ -22,6 +24,7 @@ import { signQrPayload } from './qrSecurity.js';
 import {
   sendBookingConfirmationEmail,
   sendCancellationRefundEmail,
+  sendTicketTransferEmail,
 } from '../../services/email.service.js';
 import { notifyWaitlistForShow } from '../events/events.service.js';
 import {
@@ -36,6 +39,30 @@ const CONVENIENCE_FEE_RATE = 0.08;
 const CANCELLATION_FEE_RATE = 0.2;
 export const RESCHEDULE_CUTOFF_MS = 2 * 60 * 60 * 1000;
 export const REFERRAL_BONUS_INR = 100;
+export const MAX_ACTIVE_LOCKS_PER_USER = 10;
+export const PENDING_ORDER_TTL_MINUTES = 15;
+
+/**
+ * Pure anti-scalper quota check capping total simultaneous unpaid locks held across shows.
+ */
+export function evaluateMultiShowLockQuota({
+  otherActiveLocksCount = 0,
+  requestedCount = 0,
+  maxAllowed = MAX_ACTIVE_LOCKS_PER_USER,
+}) {
+  const safeOther = Math.max(0, Number(otherActiveLocksCount) || 0);
+  const safeReq = Math.max(0, Number(requestedCount) || 0);
+  const totalHeld = safeOther + safeReq;
+  const allowed = totalHeld <= maxAllowed;
+  return {
+    allowed,
+    otherActiveLocksCount: safeOther,
+    requestedCount: safeReq,
+    totalHeld,
+    maxAllowed,
+    remainingQuota: Math.max(0, maxAllowed - safeOther),
+  };
+}
 
 export function checkRescheduleEligibility({ booking, now = new Date() }) {
   if (!booking) return { eligible: false, reason: 'Booking not found' };
@@ -56,6 +83,38 @@ export function checkRescheduleEligibility({ booking, now = new Date() }) {
     };
   }
   return { eligible: true, reason: '' };
+}
+
+/**
+ * Pure check for whether an active paid booking is eligible for P2P transfer or face-value resale.
+ */
+export function checkTransferOrResaleEligibility({ booking, now = new Date() }) {
+  if (!booking) return { eligible: false, reason: 'Booking not found' };
+  if (booking.paymentStatus !== 'paid') {
+    return { eligible: false, reason: 'Only confirmed paid tickets can be transferred or listed' };
+  }
+  if (booking.entryStatus && booking.entryStatus !== 'pending') {
+    return { eligible: false, reason: 'Checked-in or missed tickets cannot be transferred or listed' };
+  }
+  const showStart = booking.showId?.startTime ? new Date(booking.showId.startTime) : null;
+  if (!showStart || Number.isNaN(showStart.getTime())) {
+    return { eligible: false, reason: 'Showtime unavailable' };
+  }
+  if (showStart.getTime() - now.getTime() < RESCHEDULE_CUTOFF_MS) {
+    return {
+      eligible: false,
+      reason: 'Transfers and resale close 2 hours before showtime',
+    };
+  }
+  return { eligible: true, reason: '' };
+}
+
+/**
+ * Official resale pool enforces strict zero-scalping face-value pricing.
+ */
+export function computeFaceValueResaleAmount(booking) {
+  if (!booking) return 0;
+  return Math.max(0, Math.round(Number(booking.totalAmount) || 0));
 }
 
 export function calculateRescheduleFareSummary({
@@ -135,10 +194,17 @@ function enrichBookingLifecycle(booking, { isAdmin = false } = {}) {
     !isAdmin &&
     booking.paymentStatus === 'paid' &&
     lifecycleStatus === 'upcoming' &&
-    effectiveEntryStatus === 'pending';
+    effectiveEntryStatus === 'pending' &&
+    booking.resaleStatus !== 'listed';
 
   const rescheduleCheck = checkRescheduleEligibility({ booking, now });
-  const canReschedule = !isAdmin && rescheduleCheck.eligible;
+  const canReschedule =
+    !isAdmin && rescheduleCheck.eligible && booking.resaleStatus !== 'listed';
+
+  const transferCheck = checkTransferOrResaleEligibility({ booking, now });
+  const canTransfer = !isAdmin && transferCheck.eligible && booking.resaleStatus !== 'listed';
+  const canListResale =
+    !isAdmin && transferCheck.eligible && (!booking.resaleStatus || booking.resaleStatus === 'none');
 
   const friendPasses =
     booking.paymentStatus === 'paid' && Array.isArray(booking.seats)
@@ -162,6 +228,9 @@ function enrichBookingLifecycle(booking, { isAdmin = false } = {}) {
     lifecycleStatus,
     canCancel,
     canReschedule,
+    canTransfer,
+    canListResale,
+    faceValueResaleAmount: computeFaceValueResaleAmount(booking),
     friendPasses,
     refundPreview: canCancel ? calculateCancellationBreakdown(booking, 'original') : null,
     walletRefundPreview: canCancel ? calculateCancellationBreakdown(booking, 'wallet') : null,
@@ -322,6 +391,47 @@ export async function lockSeats({ showId, seatIds, userId, io }) {
     throw new AppError('This showtime has been cancelled by the venue.', 400);
   }
 
+  // Anti-scalper guard: prevent one user from hoarding >10 active unpaid locks across shows
+  const otherLockedShows = await Show.find(
+    {
+      _id: { $ne: showId },
+      isCancelled: { $ne: true },
+      seats: {
+        $elemMatch: {
+          status: 'locked',
+          lockedBy: userObjectId,
+          lockExpiresAt: { $gt: now },
+        },
+      },
+    },
+    { seats: 1 }
+  ).lean();
+
+  let otherActiveLocksCount = 0;
+  for (const other of otherLockedShows) {
+    for (const seat of other.seats || []) {
+      if (
+        seat.status === 'locked' &&
+        seat.lockedBy?.toString() === userId &&
+        seat.lockExpiresAt &&
+        new Date(seat.lockExpiresAt) > now
+      ) {
+        otherActiveLocksCount += 1;
+      }
+    }
+  }
+
+  const quota = evaluateMultiShowLockQuota({
+    otherActiveLocksCount,
+    requestedCount: uniqueSeatIds.length,
+  });
+  if (!quota.allowed) {
+    throw new AppError(
+      `Anti-scalper guard: you currently hold ${quota.otherActiveLocksCount} active seat locks on other shows. Release or complete them before holding more (max ${quota.maxAllowed} concurrent seats).`,
+      429
+    );
+  }
+
   const previouslyLockedByUser = prevShow.seats
     .filter(
       (s) =>
@@ -426,6 +536,105 @@ export async function lockSeats({ showId, seatIds, userId, io }) {
 }
 
 /**
+ * Atomically lock standing/arena General Admission passes for 5 minutes.
+ */
+export async function lockZones({ showId, selections = [], userId, io }) {
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+  const now = new Date();
+  const lockExpiresAt = new Date(now.getTime() + LOCK_TTL_MS);
+
+  const show = await Show.findById(showId);
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+  if (show.isCancelled) {
+    throw new AppError('This showtime has been cancelled by the venue.', 400);
+  }
+  if (show.seatingMode !== 'general_admission') {
+    throw new AppError('This showtime uses numbered seat selection, not General Admission zones.', 400);
+  }
+
+  // Prune expired holds and release any previous GA holds by this user on the same show
+  const activeOtherLocks = (show.gaLocks || []).filter(
+    (l) =>
+      l.lockExpiresAt &&
+      new Date(l.lockExpiresAt) > now &&
+      l.userId?.toString() !== userId
+  );
+
+  const pricingMeta = resolveShowPricingContext(show, now);
+  const enrichedZones = (show.zones || []).map((z) => {
+    const computed = computeDynamicSeatPrice({
+      basePrice: z.price,
+      context: pricingMeta,
+    });
+    return {
+      zoneId: z.zoneId,
+      name: z.name,
+      price: z.price,
+      effectivePrice: computed.effectivePrice,
+      totalCapacity: z.totalCapacity,
+      bookedCount: z.bookedCount,
+    };
+  });
+
+  const summary = calculateGaSelectionSummary({
+    zones: enrichedZones,
+    selections,
+    gaLocks: activeOtherLocks,
+    excludeUserId: userId,
+    maxPerBooking: MAX_SEATS_PER_BOOKING,
+    now,
+  });
+
+  if (!summary.valid) {
+    throw new AppError(summary.reason, 409);
+  }
+
+  const newUserLocks = summary.items.map((item) => ({
+    userId: userObjectId,
+    zoneId: item.zoneId,
+    quantity: item.quantity,
+    lockExpiresAt,
+  }));
+
+  show.gaLocks = [...activeOtherLocks, ...newUserLocks];
+  await show.save();
+
+  const lockedSeats = [];
+  for (const item of summary.items) {
+    for (let idx = 1; idx <= item.quantity; idx += 1) {
+      lockedSeats.push({
+        seatId: `${item.zoneId}#${idx}`,
+        tier: item.name,
+        basePrice: item.unitPrice,
+        price: item.unitPrice,
+        zoneId: item.zoneId,
+      });
+    }
+  }
+
+  const totals = calculateTotals(lockedSeats);
+  const virtualIds = lockedSeats.map((s) => s.seatId);
+  emitSeatLocked(io, showId, {
+    seatIds: virtualIds,
+    lockedBy: userId,
+    lockExpiresAt,
+  });
+
+  return {
+    showId,
+    seatingMode: 'general_admission',
+    gaItems: summary.items,
+    totalHeadcount: summary.totalHeadcount,
+    lockedSeats,
+    pricingMeta,
+    lockExpiresAt,
+    ...totals,
+  };
+}
+
+/**
  * Release seats currently locked by the requesting user.
  */
 export async function unlockSeats({ showId, seatIds, userId, io }) {
@@ -444,9 +653,18 @@ export async function unlockSeats({ showId, seatIds, userId, io }) {
         'target.lockedBy': userObjectId,
       };
 
-  const before = await Show.findById(showId, { seats: 1 }).lean();
+  const before = await Show.findById(showId, { seats: 1, seatingMode: 1, gaLocks: 1 }).lean();
   if (!before) {
     throw new AppError('Showtime not found', 404);
+  }
+
+  if (before.seatingMode === 'general_admission') {
+    await Show.updateOne(
+      { _id: showId },
+      { $pull: { gaLocks: { userId: userObjectId } } }
+    );
+    emitSeatUnlocked(io, showId, { seatIds: uniqueSeatIds });
+    return { releasedSeatIds: uniqueSeatIds };
   }
 
   const seatsToRelease = before.seats
@@ -491,6 +709,8 @@ export async function createCheckoutOrder({
   useWallet = false,
   giftCardCode = '',
   giftCardPin = '',
+  customerGstin = '',
+  companyName = '',
   userId,
 }) {
   const uniqueSeatIds = normalizeSeatIds(seatIds);
@@ -508,31 +728,78 @@ export async function createCheckoutOrder({
     throw new AppError('Showtime not found', 404);
   }
 
+  const isGaShow = show.seatingMode === 'general_admission';
   const pricingMeta = resolveShowPricingContext(show, now);
   const heldSeats = [];
-  for (const seatId of uniqueSeatIds) {
-    const seat = show.seats.find((s) => s.seatId === seatId);
-    if (
-      !seat ||
-      seat.status !== 'locked' ||
-      seat.lockedBy?.toString() !== userId ||
-      !seat.lockExpiresAt ||
-      new Date(seat.lockExpiresAt) <= now
-    ) {
+  const gaItems = [];
+  let totalHeadcount = 0;
+
+  if (isGaShow) {
+    const userGaLocks = (show.gaLocks || []).filter(
+      (l) =>
+        l.userId?.toString() === userId &&
+        l.lockExpiresAt &&
+        new Date(l.lockExpiresAt) > now
+    );
+    if (userGaLocks.length === 0) {
       throw new AppError(
-        `Seat ${seatId} lock has expired or is held by another user. Please re-select seats.`,
+        'Your standing pass hold has expired. Please select passes again.',
         409
       );
     }
-    const computed = computeDynamicSeatPrice({
-      basePrice: seat.price,
-      context: pricingMeta,
-    });
-    heldSeats.push({
-      seatId: seat.seatId,
-      tier: seat.tier,
-      price: computed.effectivePrice,
-    });
+
+    const zoneMap = new Map((show.zones || []).map((z) => [z.zoneId, z]));
+    for (const lock of userGaLocks) {
+      const zone = zoneMap.get(lock.zoneId);
+      if (!zone) continue;
+      const computed = computeDynamicSeatPrice({
+        basePrice: zone.price,
+        context: pricingMeta,
+      });
+      gaItems.push({
+        zoneId: zone.zoneId,
+        name: zone.name,
+        quantity: lock.quantity,
+        unitPrice: computed.effectivePrice,
+      });
+      totalHeadcount += lock.quantity;
+      for (let idx = 1; idx <= lock.quantity; idx += 1) {
+        heldSeats.push({
+          seatId: `${zone.zoneId}#${idx}`,
+          tier: zone.name,
+          price: computed.effectivePrice,
+        });
+      }
+    }
+    if (heldSeats.length === 0) {
+      throw new AppError('No valid GA zone holds found for checkout.', 409);
+    }
+  } else {
+    for (const seatId of uniqueSeatIds) {
+      const seat = show.seats.find((s) => s.seatId === seatId);
+      if (
+        !seat ||
+        seat.status !== 'locked' ||
+        seat.lockedBy?.toString() !== userId ||
+        !seat.lockExpiresAt ||
+        new Date(seat.lockExpiresAt) <= now
+      ) {
+        throw new AppError(
+          `Seat ${seatId} lock has expired or is held by another user. Please re-select seats.`,
+          409
+        );
+      }
+      const computed = computeDynamicSeatPrice({
+        basePrice: seat.price,
+        context: pricingMeta,
+      });
+      heldSeats.push({
+        seatId: seat.seatId,
+        tier: seat.tier,
+        price: computed.effectivePrice,
+      });
+    }
+    totalHeadcount = heldSeats.length;
   }
 
   // Resolve authoritative F&B snack prices from database
@@ -645,12 +912,18 @@ export async function createCheckoutOrder({
     isSimulated = false;
   }
 
+  const validCustomerGstin = validateIndianGstin(customerGstin);
+  const cleanCompanyName = String(companyName || '').trim().slice(0, 100);
+
   const booking = await Booking.create({
     bookingCode,
     userId,
     showId: show._id,
     eventId: show.eventId._id,
     venueId: show.venueId._id,
+    seatingMode: isGaShow ? 'general_admission' : 'seated',
+    gaItems,
+    totalHeadcount,
     seats: heldSeats,
     subtotal,
     promoCode: normalizedPromoCode,
@@ -664,11 +937,15 @@ export async function createCheckoutOrder({
     walletAmountUsed,
     giftCardCode: normalizedGiftCardCode,
     giftCardAmountUsed,
+    customerGstin: validCustomerGstin,
+    companyName: cleanCompanyName,
     paymentStatus: 'pending',
     razorpayOrderId,
   });
 
-  const lockExpiresAt = show.seats.find((s) => s.seatId === uniqueSeatIds[0])?.lockExpiresAt;
+  const lockExpiresAt = isGaShow
+    ? show.gaLocks.find((l) => l.userId?.toString() === userId)?.lockExpiresAt
+    : show.seats.find((s) => s.seatId === uniqueSeatIds[0])?.lockExpiresAt;
 
   return {
     booking: {
@@ -687,6 +964,8 @@ export async function createCheckoutOrder({
       walletAmountUsed,
       giftCardCode: normalizedGiftCardCode,
       giftCardAmountUsed,
+      customerGstin: validCustomerGstin,
+      companyName: cleanCompanyName,
       onlinePayableAmount,
       razorpayOrderId,
       isSimulated,
@@ -733,6 +1012,12 @@ export async function verifyPaymentAndConfirmBooking({
   }
   if (booking.paymentStatus === 'paid') {
     return { booking };
+  }
+  if (!skipSignatureCheck && booking.paymentStatus === 'failed') {
+    throw new AppError(
+      'This pending checkout order expired. Please re-select your seats and try again.',
+      409
+    );
   }
 
   const giftCardUsed = Number(booking.giftCardAmountUsed) || 0;
@@ -849,31 +1134,56 @@ export async function verifyPaymentAndConfirmBooking({
     debitedWalletBalance = updatedUser.walletBalance;
   }
 
-  const updatedShow = await Show.findOneAndUpdate(
-    {
-      _id: showId,
-      seats: {
-        $all: seatIds.map((seatId) => ({
-          $elemMatch: {
-            seatId,
-            status: 'locked',
-            lockedBy: userObjectId,
-          },
-        })),
+  let updatedShow = null;
+  if (booking.seatingMode === 'general_admission') {
+    const lockMatchedShow = await Show.findOneAndUpdate(
+      {
+        _id: showId,
+        seatingMode: 'general_admission',
+        gaLocks: { $elemMatch: { userId: userObjectId, lockExpiresAt: { $gt: new Date() } } },
       },
-    },
-    {
-      $set: {
-        'seats.$[target].status': 'booked',
-        'seats.$[target].lockedBy': null,
-        'seats.$[target].lockExpiresAt': null,
+      {
+        $pull: { gaLocks: { userId: userObjectId } },
       },
-    },
-    {
-      new: true,
-      arrayFilters: [{ 'target.seatId': { $in: seatIds } }],
+      { new: true }
+    );
+    if (lockMatchedShow) {
+      for (const gaItem of booking.gaItems || []) {
+        await Show.updateOne(
+          { _id: showId },
+          { $inc: { 'zones.$[z].bookedCount': gaItem.quantity } },
+          { arrayFilters: [{ 'z.zoneId': gaItem.zoneId }] }
+        );
+      }
+      updatedShow = lockMatchedShow;
     }
-  );
+  } else {
+    updatedShow = await Show.findOneAndUpdate(
+      {
+        _id: showId,
+        seats: {
+          $all: seatIds.map((seatId) => ({
+            $elemMatch: {
+              seatId,
+              status: 'locked',
+              lockedBy: userObjectId,
+            },
+          })),
+        },
+      },
+      {
+        $set: {
+          'seats.$[target].status': 'booked',
+          'seats.$[target].lockedBy': null,
+          'seats.$[target].lockExpiresAt': null,
+        },
+      },
+      {
+        new: true,
+        arrayFilters: [{ 'target.seatId': { $in: seatIds } }],
+      }
+    );
+  }
 
   if (!updatedShow) {
     if (debitedPassWaiver) {
@@ -1243,24 +1553,34 @@ export async function cancelBooking({
   const seatIds = booking.seats.map((s) => s.seatId);
   const showId = booking.showId._id.toString();
 
-  await Show.updateOne(
-    { _id: showId },
-    {
-      $set: {
-        'seats.$[target].status': 'available',
-        'seats.$[target].lockedBy': null,
-        'seats.$[target].lockExpiresAt': null,
-      },
-    },
-    {
-      arrayFilters: [
-        {
-          'target.seatId': { $in: seatIds },
-          'target.status': 'booked',
-        },
-      ],
+  if (booking.seatingMode === 'general_admission') {
+    for (const gaItem of booking.gaItems || []) {
+      await Show.updateOne(
+        { _id: showId },
+        { $inc: { 'zones.$[z].bookedCount': -Math.abs(gaItem.quantity) } },
+        { arrayFilters: [{ 'z.zoneId': gaItem.zoneId, 'z.bookedCount': { $gte: gaItem.quantity } }] }
+      );
     }
-  );
+  } else {
+    await Show.updateOne(
+      { _id: showId },
+      {
+        $set: {
+          'seats.$[target].status': 'available',
+          'seats.$[target].lockedBy': null,
+          'seats.$[target].lockExpiresAt': null,
+        },
+      },
+      {
+        arrayFilters: [
+          {
+            'target.seatId': { $in: seatIds },
+            'target.status': 'booked',
+          },
+        ],
+      }
+    );
+  }
 
   booking.paymentStatus = 'refunded';
   booking.cancellationFee = breakdown.cancellationFee;
@@ -1737,5 +2057,415 @@ export async function rescheduleBooking({
     booking: enrichBookingLifecycle(updatedBooking),
     fareSummary,
     walletBalance: updatedWalletBalance,
+  };
+}
+
+/**
+ * Mark stale unpaid pending checkout orders older than ttlMinutes as failed.
+ */
+export async function cleanupExpiredPendingOrders({
+  ttlMinutes = PENDING_ORDER_TTL_MINUTES,
+  now = new Date(),
+} = {}) {
+  if (mongoose.connection.readyState !== 1) return 0;
+  const cutoff = new Date(now.getTime() - ttlMinutes * 60 * 1000);
+  const result = await Booking.updateMany(
+    {
+      paymentStatus: 'pending',
+      createdAt: { $lt: cutoff },
+    },
+    {
+      $set: {
+        paymentStatus: 'failed',
+        cancellationReason: 'Expired abandoned checkout order',
+      },
+    }
+  );
+  return Number(result.modifiedCount) || 0;
+}
+
+/**
+ * Permanently transfer booking ownership to another registered customer while rotating
+ * qrNonce so any previously saved QR screenshot becomes immediately invalid (FORGED_QR).
+ */
+export async function transferTicketOwnership({
+  bookingCode,
+  senderUserId,
+  recipientEmail,
+}) {
+  const normalizedCode = String(bookingCode || '').trim().toUpperCase();
+  const normalizedRecipientEmail = String(recipientEmail || '').trim().toLowerCase();
+  if (!normalizedRecipientEmail || !normalizedRecipientEmail.includes('@')) {
+    throw new AppError('Enter a valid registered recipient email address', 400);
+  }
+
+  const booking = await Booking.findOne({ bookingCode: normalizedCode })
+    .populate('userId', 'name email')
+    .populate('eventId', 'title posterUrl category durationMinutes')
+    .populate('venueId', 'name city address screenName')
+    .populate('showId', 'startTime format language');
+
+  if (!booking) {
+    throw new AppError('Booking not found', 404);
+  }
+
+  const ownerId = booking.userId?._id?.toString() || booking.userId?.toString();
+  if (ownerId !== senderUserId) {
+    throw new AppError('You do not own this ticket booking', 403);
+  }
+  if (booking.resaleStatus === 'listed') {
+    throw new AppError('Delist this ticket from resale before transferring directly.', 409);
+  }
+
+  const eligibility = checkTransferOrResaleEligibility({ booking });
+  if (!eligibility.eligible) {
+    throw new AppError(eligibility.reason, 400);
+  }
+
+  const recipient = await User.findOne({
+    email: normalizedRecipientEmail,
+    isActive: { $ne: false },
+  })
+    .select('_id name email role')
+    .lean();
+
+  if (!recipient) {
+    throw new AppError(
+      'No active BookMyShow customer account found with that email. Ask your friend to register first.',
+      404
+    );
+  }
+  if (recipient.role !== 'user') {
+    throw new AppError('Tickets can only be transferred to customer accounts', 400);
+  }
+  if (recipient._id.toString() === senderUserId) {
+    throw new AppError('You already own this booking', 400);
+  }
+
+  const seatIds = booking.seats.map((s) => s.seatId);
+  const rotatedNonce = crypto.randomBytes(6).toString('hex');
+  const signedQrObject = signQrPayload({
+    bookingCode: booking.bookingCode,
+    event: booking.eventId?.title || 'Event',
+    venue: `${booking.venueId?.name || 'Venue'} (${booking.venueId?.screenName || 'Audi 1'})`,
+    showTime: booking.showId?.startTime,
+    seats: seatIds,
+    qrNonce: rotatedNonce,
+  });
+
+  const qrCodeDataUrl = await QRCode.toDataURL(JSON.stringify(signedQrObject), {
+    width: 240,
+    margin: 2,
+    color: { dark: '#1F2533', light: '#FFFFFF' },
+  });
+
+  const senderName = booking.userId?.name || 'A friend';
+  booking.transferredFromUserId = senderUserId;
+  booking.transferredToEmail = recipient.email;
+  booking.transferredAt = new Date();
+  booking.userId = recipient._id;
+  booking.qrNonce = rotatedNonce;
+  booking.qrSignature = signedQrObject.sig;
+  booking.qrCodeDataUrl = qrCodeDataUrl;
+  booking.resaleStatus = 'none';
+  booking.resaleListedAt = null;
+  booking.resalePrice = 0;
+  await booking.save();
+
+  createInAppNotification({
+    userId: recipient._id,
+    type: 'booking',
+    title: `Ticket Received: ${booking.bookingCode}!`,
+    message: `${senderName} transferred ${booking.eventId?.title || 'a ticket'} (${seatIds.join(', ')}) to you.`,
+    link: `/tickets/${booking.bookingCode}`,
+  });
+
+  createInAppNotification({
+    userId: senderUserId,
+    type: 'booking',
+    title: `Ticket Transferred (${booking.bookingCode})`,
+    message: `Transferred to ${recipient.email}. Your previous QR pass is now deactivated.`,
+    link: '/bookings',
+  });
+
+  sendTicketTransferEmail({
+    toEmail: recipient.email,
+    userName: recipient.name,
+    senderName,
+    booking: booking.toObject(),
+  }).catch(() => {});
+
+  return {
+    bookingCode: booking.bookingCode,
+    recipientEmail: recipient.email,
+    transferredAt: booking.transferredAt,
+  };
+}
+
+/**
+ * List a paid upcoming booking on the official face-value resale pool when a show is Sold Out.
+ */
+export async function listTicketForResale({ bookingCode, userId }) {
+  const normalizedCode = String(bookingCode || '').trim().toUpperCase();
+  const booking = await Booking.findOne({ bookingCode: normalizedCode })
+    .populate('eventId', 'title')
+    .populate('showId', 'startTime seats');
+
+  if (!booking) {
+    throw new AppError('Booking not found', 404);
+  }
+  if (booking.userId?.toString() !== userId) {
+    throw new AppError('Unauthorized access to this booking', 403);
+  }
+
+  const eligibility = checkTransferOrResaleEligibility({ booking });
+  if (!eligibility.eligible) {
+    throw new AppError(eligibility.reason, 400);
+  }
+  if (booking.resaleStatus === 'listed') {
+    throw new AppError('This booking is already listed in the official resale pool.', 409);
+  }
+
+  const now = new Date();
+  const availableSeatsCount = (booking.showId?.seats || []).filter(
+    (seat) =>
+      seat.status === 'available' ||
+      (seat.status === 'locked' && seat.lockExpiresAt && new Date(seat.lockExpiresAt) <= now)
+  ).length;
+
+  if (availableSeatsCount > 0) {
+    throw new AppError(
+      'Official face-value resale opens once the showtime is Sold Out. Use Cancel or Reschedule for open shows.',
+      400
+    );
+  }
+
+  const faceValue = computeFaceValueResaleAmount(booking);
+  booking.resaleStatus = 'listed';
+  booking.resaleListedAt = now;
+  booking.resalePrice = faceValue;
+  await booking.save();
+
+  notifyWaitlistForShow(booking.showId._id.toString()).catch(() => {});
+
+  return {
+    bookingCode: booking.bookingCode,
+    resaleStatus: booking.resaleStatus,
+    resalePrice: faceValue,
+    resaleListedAt: booking.resaleListedAt,
+  };
+}
+
+export async function cancelResaleListing({ bookingCode, userId }) {
+  const normalizedCode = String(bookingCode || '').trim().toUpperCase();
+  const booking = await Booking.findOne({ bookingCode: normalizedCode });
+  if (!booking) {
+    throw new AppError('Booking not found', 404);
+  }
+  if (booking.userId?.toString() !== userId) {
+    throw new AppError('Unauthorized access to this booking', 403);
+  }
+  if (booking.resaleStatus !== 'listed') {
+    throw new AppError('Booking is not currently listed for resale', 400);
+  }
+
+  booking.resaleStatus = 'none';
+  booking.resaleListedAt = null;
+  booking.resalePrice = 0;
+  await booking.save();
+
+  return { bookingCode: booking.bookingCode, resaleStatus: 'none' };
+}
+
+export async function getResaleListingsForShow(showId) {
+  const now = new Date();
+  const listings = await Booking.find({
+    showId,
+    paymentStatus: 'paid',
+    entryStatus: 'pending',
+    resaleStatus: 'listed',
+  })
+    .select('bookingCode seats resalePrice resaleListedAt showId')
+    .populate('showId', 'startTime')
+    .sort({ resaleListedAt: 1 })
+    .lean();
+
+  return listings
+    .filter((item) => {
+      const start = item.showId?.startTime ? new Date(item.showId.startTime) : null;
+      return start && start.getTime() - now.getTime() >= RESCHEDULE_CUTOFF_MS;
+    })
+    .map((item) => ({
+      bookingCode: item.bookingCode,
+      seats: item.seats,
+      resalePrice: item.resalePrice,
+      resaleListedAt: item.resaleListedAt,
+    }));
+}
+
+/**
+ * Claim a listed face-value resale booking, crediting the original seller's BMS Wallet
+ * and issuing a fresh rotated-nonce QR pass to the new buyer.
+ */
+export async function claimResaleListing({
+  showId,
+  bookingCode,
+  buyerUserId,
+  useWallet = false,
+  paymentMethodLabel = 'UPI (Official Resale)',
+}) {
+  const normalizedCode = String(bookingCode || '').trim().toUpperCase();
+  const existingListing = await Booking.findOne({
+    bookingCode: normalizedCode,
+    showId,
+    paymentStatus: 'paid',
+    resaleStatus: 'listed',
+  })
+    .populate('eventId', 'title posterUrl category')
+    .populate('venueId', 'name city address screenName')
+    .populate('showId', 'startTime format language');
+
+  if (!existingListing) {
+    throw new AppError('This resale ticket is no longer available.', 409);
+  }
+
+  const sellerId = existingListing.userId?.toString();
+  if (sellerId === buyerUserId) {
+    throw new AppError('You cannot buy your own resale listing. Use Delist instead.', 400);
+  }
+
+  const eligibility = checkTransferOrResaleEligibility({ booking: existingListing });
+  if (!eligibility.eligible) {
+    throw new AppError(eligibility.reason, 400);
+  }
+
+  const faceValue = computeFaceValueResaleAmount(existingListing);
+
+  // Atomically reserve the listing before debiting buyer wallet
+  const claimed = await Booking.findOneAndUpdate(
+    {
+      _id: existingListing._id,
+      resaleStatus: 'listed',
+      paymentStatus: 'paid',
+    },
+    {
+      $set: {
+        resaleStatus: 'none',
+        resaleSoldAt: new Date(),
+        resalePrice: 0,
+      },
+    },
+    { new: true }
+  );
+
+  if (!claimed) {
+    throw new AppError('This resale ticket was just claimed by another fan.', 409);
+  }
+
+  const buyer = await User.findById(buyerUserId).select('name email walletBalance').lean();
+  let buyerWalletUsed = 0;
+  if (useWallet && (buyer?.walletBalance || 0) > 0) {
+    buyerWalletUsed = Math.min(Number(buyer.walletBalance), faceValue);
+    const debitedBuyer = await User.findOneAndUpdate(
+      { _id: buyerUserId, walletBalance: { $gte: buyerWalletUsed } },
+      { $inc: { walletBalance: -buyerWalletUsed } },
+      { new: true }
+    );
+    if (!debitedBuyer) {
+      await Booking.updateOne(
+        { _id: existingListing._id },
+        { $set: { resaleStatus: 'listed', resalePrice: faceValue, resaleSoldAt: null } }
+      );
+      throw new AppError('Insufficient BMS Wallet balance for resale claim.', 409);
+    }
+    await WalletTransaction.create({
+      userId: buyerUserId,
+      type: 'debit',
+      source: 'booking_payment',
+      amount: buyerWalletUsed,
+      balanceAfter: debitedBuyer.walletBalance,
+      bookingCode: existingListing.bookingCode,
+      description: `Official Resale claim for ${existingListing.eventId?.title || 'Show'}`,
+    });
+  }
+
+  // Credit 100% face value to original owner's BMS Wallet
+  const creditedSeller = await User.findByIdAndUpdate(
+    sellerId,
+    { $inc: { walletBalance: faceValue } },
+    { new: true }
+  );
+  if (creditedSeller) {
+    await WalletTransaction.create({
+      userId: sellerId,
+      type: 'credit',
+      source: 'resale_payout',
+      amount: faceValue,
+      balanceAfter: creditedSeller.walletBalance,
+      bookingCode: existingListing.bookingCode,
+      description: `Official Face-Value Resale payout for ${existingListing.bookingCode}`,
+    });
+  }
+
+  const seatIds = existingListing.seats.map((s) => s.seatId);
+  const rotatedNonce = crypto.randomBytes(6).toString('hex');
+  const signedQrObject = signQrPayload({
+    bookingCode: existingListing.bookingCode,
+    event: existingListing.eventId?.title || 'Event',
+    venue: `${existingListing.venueId?.name || 'Venue'} (${existingListing.venueId?.screenName || 'Audi 1'})`,
+    showTime: existingListing.showId?.startTime,
+    seats: seatIds,
+    qrNonce: rotatedNonce,
+  });
+
+  const qrCodeDataUrl = await QRCode.toDataURL(JSON.stringify(signedQrObject), {
+    width: 240,
+    margin: 2,
+    color: { dark: '#1F2533', light: '#FFFFFF' },
+  });
+
+  claimed.transferredFromUserId = sellerId;
+  claimed.transferredToEmail = buyer?.email || '';
+  claimed.transferredAt = new Date();
+  claimed.userId = buyerUserId;
+  claimed.qrNonce = rotatedNonce;
+  claimed.qrSignature = signedQrObject.sig;
+  claimed.qrCodeDataUrl = qrCodeDataUrl;
+  claimed.paymentMethodLabel = buyerWalletUsed >= faceValue ? 'BMS Wallet (Resale)' : paymentMethodLabel;
+  await claimed.save();
+
+  createInAppNotification({
+    userId: sellerId,
+    type: 'refund',
+    title: `Resale Sold: ₹${faceValue} Credited!`,
+    message: `Your listed ticket ${claimed.bookingCode} was claimed at face value. ₹${faceValue} credited to your BMS Wallet.`,
+    link: '/bookings',
+  });
+
+  createInAppNotification({
+    userId: buyerUserId,
+    type: 'booking',
+    title: `Resale Ticket Confirmed: ${claimed.bookingCode}!`,
+    message: `Seats (${seatIds.join(', ')}) for ${existingListing.eventId?.title || 'Show'} are now yours.`,
+    link: `/tickets/${claimed.bookingCode}`,
+  });
+
+  sendTicketTransferEmail({
+    toEmail: buyer?.email,
+    userName: buyer?.name,
+    senderName: 'BookMyShow Official Resale',
+    booking: {
+      ...claimed.toObject(),
+      eventId: existingListing.eventId,
+      venueId: existingListing.venueId,
+      showId: existingListing.showId,
+    },
+  }).catch(() => {});
+
+  return {
+    bookingCode: claimed.bookingCode,
+    faceValuePaid: faceValue,
+    walletUsed: buyerWalletUsed,
+    onlinePaid: Math.max(0, faceValue - buyerWalletUsed),
   };
 }

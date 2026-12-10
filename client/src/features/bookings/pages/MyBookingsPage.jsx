@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Award, Ban, Clock, Copy, Gift, Plus, QrCode, RefreshCw, Ticket, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Award, Ban, Clock, Copy, Gift, Plus, QrCode, RefreshCw, Send, Tag, Ticket, Wallet } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
@@ -10,14 +10,31 @@ import { CancelBookingModal } from '../components/CancelBookingModal.jsx';
 import { GiftCardsPanel } from '../components/GiftCardsPanel.jsx';
 import { RescheduleModal } from '../components/RescheduleModal.jsx';
 import { SuperstarPassPanel } from '../components/SuperstarPassPanel.jsx';
+import { SupportTicketsPanel } from '../components/SupportTicketsPanel.jsx';
+import { TransferTicketModal } from '../components/TransferTicketModal.jsx';
 
 export function MyBookingsPage() {
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('upcoming');
+  const initialTab = searchParams.get('tab');
+  const initialBookingCode = searchParams.get('bookingCode') || '';
+
+  const [activeTab, setActiveTab] = useState(
+    ['upcoming', 'past', 'cancelled', 'gift-cards', 'superstar-pass', 'support'].includes(initialTab)
+      ? initialTab
+      : 'upcoming'
+  );
+
+  useEffect(() => {
+    if (initialTab && ['upcoming', 'past', 'cancelled', 'gift-cards', 'superstar-pass', 'support'].includes(initialTab)) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
   const [selectedForCancel, setSelectedForCancel] = useState(null);
   const [selectedForReschedule, setSelectedForReschedule] = useState(null);
+  const [selectedForTransfer, setSelectedForTransfer] = useState(null);
   const [showWalletLedger, setShowWalletLedger] = useState(false);
   const [showTopUpBox, setShowTopUpBox] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('500');
@@ -70,6 +87,37 @@ export function MyBookingsPage() {
           ? `Rescheduled! ${formatCurrency(res.fareSummary.walletCreditAmount)} credited to BMS Wallet.`
           : 'Showtime & seats rescheduled! Updated QR ticket ready.';
       showToast(msg, 'success');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const transferMutation = useMutation({
+    mutationFn: bookingsApi.transferBooking,
+    onSuccess: (res) => {
+      setSelectedForTransfer(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast(`Ticket ${res.bookingCode} transferred to ${res.recipientEmail}!`, 'success');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const listResaleMutation = useMutation({
+    mutationFn: bookingsApi.listForResale,
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast(
+        `Listed ${res.bookingCode} on Official Resale at ${formatCurrency(res.resalePrice)}!`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const cancelResaleMutation = useMutation({
+    mutationFn: bookingsApi.cancelResaleListing,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      showToast('Ticket delisted from Official Resale.', 'info');
     },
     onError: (err) => showToast(err.message, 'error'),
   });
@@ -295,6 +343,7 @@ export function MyBookingsPage() {
             { id: 'cancelled', label: `Cancelled & Refunded (${grouped.cancelled.length})` },
             { id: 'gift-cards', label: 'Gift Cards' },
             { id: 'superstar-pass', label: 'Superstar Pass' },
+            { id: 'support', label: 'Help & Support' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -316,6 +365,8 @@ export function MyBookingsPage() {
         <GiftCardsPanel />
       ) : activeTab === 'superstar-pass' ? (
         <SuperstarPassPanel />
+      ) : activeTab === 'support' ? (
+        <SupportTicketsPanel bookings={bookings} defaultBookingCode={initialBookingCode} />
       ) : (
         <>
           {isLoading && <p className="text-sm text-bms-muted">Loading your bookings...</p>}
@@ -447,6 +498,38 @@ export function MyBookingsPage() {
                     </button>
                   )}
 
+                  {booking.canTransfer && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedForTransfer(booking)}
+                      className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-bms-text hover:bg-gray-100"
+                    >
+                      <Send className="h-3.5 w-3.5" /> Transfer
+                    </button>
+                  )}
+
+                  {booking.resaleStatus === 'listed' ? (
+                    <button
+                      type="button"
+                      onClick={() => cancelResaleMutation.mutate(booking.bookingCode)}
+                      disabled={cancelResaleMutation.isPending}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      <Tag className="h-3.5 w-3.5" /> Delist Resale ({formatCurrency(booking.resalePrice)})
+                    </button>
+                  ) : (
+                    booking.canListResale && (
+                      <button
+                        type="button"
+                        onClick={() => listResaleMutation.mutate(booking.bookingCode)}
+                        disabled={listResaleMutation.isPending}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                      >
+                        <Tag className="h-3.5 w-3.5" /> List at Face Value
+                      </button>
+                    )
+                  )}
+
                   {booking.canCancel && (
                     <button
                       type="button"
@@ -480,6 +563,15 @@ export function MyBookingsPage() {
           onClose={() => setSelectedForReschedule(null)}
           onConfirm={rescheduleMutation.mutate}
           isSubmitting={rescheduleMutation.isPending}
+        />
+      )}
+
+      {selectedForTransfer && (
+        <TransferTicketModal
+          booking={selectedForTransfer}
+          onClose={() => setSelectedForTransfer(null)}
+          onConfirm={transferMutation.mutate}
+          isSubmitting={transferMutation.isPending}
         />
       )}
     </div>

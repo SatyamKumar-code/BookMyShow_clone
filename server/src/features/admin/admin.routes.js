@@ -5,16 +5,20 @@ import {
   getAdminSnacks,
   getAuditLogs,
   getBookings,
+  getCorporateRequests,
   getEvents,
   getPromos,
   getShows,
   getShowSeatsInspector,
   getStaffList,
   getStaffScans,
+  getSupportTickets,
   getSystemHealth,
   getVenues,
   patchAdminSnack,
   patchPromo,
+  patchResolveSupportTicket,
+  patchReviewCorporateRequest,
   patchStaff,
   patchStaffPassword,
   patchStaffStatus,
@@ -71,5 +75,11 @@ router.patch('/promos/:id', patchPromo);
 router.get('/snacks', getAdminSnacks);
 router.post('/snacks', postAdminSnack);
 router.patch('/snacks/:id', patchAdminSnack);
+
+router.get('/support', getSupportTickets);
+router.patch('/support/:id/resolve', patchResolveSupportTicket);
+
+router.get('/corporate-requests', getCorporateRequests);
+router.patch('/corporate-requests/:id', patchReviewCorporateRequest);
 
 export default router;

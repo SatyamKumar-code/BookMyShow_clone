@@ -139,6 +139,14 @@ const userSchema = new mongoose.Schema(
       convenienceWaiversRemaining: { type: Number, default: 0, min: 0 },
       monthlyPerksUsed: { type: Number, default: 0, min: 0 },
     },
+    favoriteVenues: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Venue' }],
+      default: [],
+    },
+    favoriteGenres: {
+      type: [String],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -198,6 +206,8 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     loyaltyPoints: Number(this.loyaltyPoints) || 0,
     loyaltyTier: this.loyaltyTier || computeLoyaltyTier(this.loyaltyPoints),
     twoFactorEnabled: Boolean(this.twoFactorEnabled),
+    favoriteVenues: (this.favoriteVenues || []).map((v) => v?._id?.toString() || v.toString()),
+    favoriteGenres: Array.isArray(this.favoriteGenres) ? this.favoriteGenres : [],
     bmsPass: this.bmsPass?.isActive
       ? {
           isActive: Boolean(this.bmsPass.isActive && this.bmsPass.expiresAt && new Date(this.bmsPass.expiresAt) > new Date()),

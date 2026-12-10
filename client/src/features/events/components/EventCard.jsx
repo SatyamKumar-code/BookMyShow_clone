@@ -16,11 +16,17 @@ export function EventCard({ event }) {
           className="h-full w-full object-cover"
         />
 
-        {/* Top-left format badge */}
-        {event.formats?.[0] && (
-          <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
-            {event.formats[0]}
+        {/* Top-left format / coming-soon badge */}
+        {event.releaseStatus === 'coming_soon' ? (
+          <span className="absolute left-2 top-2 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow">
+            Coming Soon
           </span>
+        ) : (
+          event.formats?.[0] && (
+            <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+              {event.formats[0]}
+            </span>
+          )
         )}
 
         {Number(event.interestedCount) > 0 && (

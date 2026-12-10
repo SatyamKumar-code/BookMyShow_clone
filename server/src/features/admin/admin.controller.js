@@ -30,6 +30,14 @@ import {
   updateStaffAccountStatus,
 } from './admin.service.js';
 import { recordAuditLog } from './auditLog.model.js';
+import {
+  listAdminSupportTickets,
+  resolveSupportTicket,
+} from '../support/support.service.js';
+import {
+  listAdminCorporateRequests,
+  reviewCorporateRequest,
+} from '../bookings/corporate.service.js';
 
 export async function getAuditLogs(req, res, next) {
   try {
@@ -429,6 +437,70 @@ export async function patchAdminSnack(req, res, next) {
   try {
     const snack = await updateSnackItem(req.params.id, req.body);
     res.status(200).json({ success: true, snack });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getSupportTickets(req, res, next) {
+  try {
+    const tickets = await listAdminSupportTickets({ status: req.query?.status || 'all' });
+    res.status(200).json({ success: true, tickets });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchResolveSupportTicket(req, res, next) {
+  try {
+    const { ticket, walletBalance } = await resolveSupportTicket({
+      ticketId: req.params.id,
+      status: req.body?.status,
+      adminNote: req.body?.adminNote,
+      goodwillCreditAmount: req.body?.goodwillCreditAmount,
+      adminUser: req.user,
+    });
+    recordAuditLog({
+      actor: req.user,
+      action: 'SUPPORT_RESOLVE',
+      targetType: 'SupportTicket',
+      targetId: ticket.ticketCode,
+      summary: `Support ${ticket.ticketCode} -> ${ticket.status}${
+        ticket.goodwillCreditAmount > 0 ? ` (₹${ticket.goodwillCreditAmount} goodwill credit)` : ''
+      }`,
+    });
+    res.status(200).json({ success: true, ticket, walletBalance });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCorporateRequests(req, res, next) {
+  try {
+    const requests = await listAdminCorporateRequests({ status: req.query?.status || 'all' });
+    res.status(200).json({ success: true, requests });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchReviewCorporateRequest(req, res, next) {
+  try {
+    const requestDoc = await reviewCorporateRequest({
+      requestId: req.params.id,
+      status: req.body?.status,
+      quotedAmount: req.body?.quotedAmount,
+      adminNote: req.body?.adminNote,
+      adminUser: req.user,
+    });
+    recordAuditLog({
+      actor: req.user,
+      action: 'CORPORATE_REVIEW',
+      targetType: 'CorporateRequest',
+      targetId: requestDoc.requestCode,
+      summary: `Corporate ${requestDoc.requestCode} (${requestDoc.companyName}) -> ${requestDoc.status}`,
+    });
+    res.status(200).json({ success: true, corporateRequest: requestDoc });
   } catch (err) {
     next(err);
   }

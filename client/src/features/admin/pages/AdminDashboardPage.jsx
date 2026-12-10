@@ -3,16 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, CalendarPlus, Download, Edit3, Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
+import { FORMATS, LANGUAGES } from '../../../shared/utils/constants.js';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { adminApi } from '../api/adminApi.js';
 import { AdminAnalyticsCharts } from '../components/AdminAnalyticsCharts.jsx';
 import { AuditLogPanel } from '../components/AuditLogPanel.jsx';
 import { BookingsTable } from '../components/BookingsTable.jsx';
+import { CorporateRequestsPanel } from '../components/CorporateRequestsPanel.jsx';
 import { EventFormModal } from '../components/EventFormModal.jsx';
 import { RevenueStats } from '../components/RevenueStats.jsx';
 import { SeatLayoutBuilder } from '../components/SeatLayoutBuilder.jsx';
 import { ShowSeatInspectorModal } from '../components/ShowSeatInspectorModal.jsx';
 import { StaffManagementPanel } from '../components/StaffManagementPanel.jsx';
+import { SupportDeskPanel } from '../components/SupportDeskPanel.jsx';
 import { SystemHealthPanel } from '../components/SystemHealthPanel.jsx';
 import { PromosAndSnacksPanel } from '../components/PromosAndSnacksPanel.jsx';
 import { QrTicketScanner } from '../../staff/components/QrTicketScanner.jsx';
@@ -291,6 +294,7 @@ export function AdminDashboardPage() {
             { id: 'promos', label: 'Promos & F&B' },
             { id: 'staff', label: 'Staff & Daily Scans' },
             { id: 'scanner', label: 'Gate QR Scanner' },
+            { id: 'support', label: 'Support Desk' },
             { id: 'audit', label: 'Audit Log' },
             { id: 'system', label: 'System Health' },
           ].map((tab) => (
@@ -334,9 +338,16 @@ export function AdminDashboardPage() {
                         <span className="rounded bg-bms-slate/10 px-2 py-0.5 text-[10px] font-bold uppercase text-bms-slate">
                           {ev.category}
                         </span>
-                        {!ev.isActive && (
-                          <span className="text-[10px] font-bold text-bms-crimson">Archived</span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {ev.releaseStatus === 'coming_soon' && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              Coming Soon
+                            </span>
+                          )}
+                          {!ev.isActive && (
+                            <span className="text-[10px] font-bold text-bms-crimson">Archived</span>
+                          )}
+                        </div>
                       </div>
                       <h3 className="mt-1 line-clamp-1 text-sm font-bold text-bms-text">
                         {ev.title}
@@ -569,20 +580,30 @@ export function AdminDashboardPage() {
                 )}
 
                 <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-                  <input
-                    type="text"
+                  <select
                     value={showFormat}
                     onChange={(e) => setShowFormat(e.target.value)}
-                    placeholder="Format (e.g., IMAX 2D)"
-                    className="w-1/2 rounded-md border border-gray-300 px-3 py-1.5 text-xs"
-                  />
-                  <input
-                    type="text"
+                    aria-label="Showtime Format"
+                    className="w-1/2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs"
+                  >
+                    {FORMATS.map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt}
+                      </option>
+                    ))}
+                  </select>
+                  <select
                     value={showLanguage}
                     onChange={(e) => setShowLanguage(e.target.value)}
-                    placeholder="Language (e.g., Hindi)"
-                    className="w-1/2 rounded-md border border-gray-300 px-3 py-1.5 text-xs"
-                  />
+                    aria-label="Showtime Language"
+                    className="w-1/2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs"
+                  >
+                    {LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <label className="flex cursor-pointer items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-bms-text sm:col-span-2 lg:col-span-3">
@@ -746,6 +767,7 @@ export function AdminDashboardPage() {
               onExportCsv={() => exportCsvMutation.mutate()}
               isExportingCsv={exportCsvMutation.isPending}
             />
+            <CorporateRequestsPanel />
           </div>
         )}
 
@@ -762,6 +784,7 @@ export function AdminDashboardPage() {
           />
         )}
 
+        {activeTab === 'support' && <SupportDeskPanel />}
         {activeTab === 'audit' && <AuditLogPanel />}
         {activeTab === 'system' && <SystemHealthPanel />}
       </div>

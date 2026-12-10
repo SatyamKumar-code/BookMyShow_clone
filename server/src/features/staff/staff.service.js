@@ -57,6 +57,9 @@ function formatTicketSnapshot(booking) {
     format: booking.showId?.format || '',
     language: booking.showId?.language || '',
     seats: allSeats,
+    seatingMode: booking.seatingMode || 'seated',
+    gaItems: booking.gaItems || [],
+    totalHeadcount: booking.totalHeadcount || allSeats.length,
     checkedInSeats,
     remainingSeats,
     paymentStatus: booking.paymentStatus,
@@ -109,6 +112,7 @@ export async function scanAndValidateTicket({
   qrPayload,
   scannerUser,
   seatsToCheckIn = null,
+  checkInCount = null,
   previewOnly = false,
   now = new Date(),
 }) {
@@ -242,7 +246,7 @@ export async function scanAndValidateTicket({
     };
   }
 
-  // Support partial group check-in vs full group check-in
+  // Support partial group check-in vs full group check-in (by explicit seats or numeric headcount)
   const allSeats = snapshot.seats;
   const remainingSeats = snapshot.remainingSeats;
   let targetSeats = remainingSeats;
@@ -269,6 +273,17 @@ export async function scanAndValidateTicket({
       };
     }
     targetSeats = requested;
+  } else if (checkInCount !== null && checkInCount !== undefined && Number(checkInCount) > 0) {
+    const requestedCount = Math.floor(Number(checkInCount));
+    if (requestedCount > remainingSeats.length) {
+      return {
+        valid: false,
+        code: 'INVALID_HEADCOUNT',
+        message: `Only ${remainingSeats.length} pass(es) remaining on booking ${bookingCode}.`,
+        ticket: snapshot,
+      };
+    }
+    targetSeats = remainingSeats.slice(0, requestedCount);
   }
 
   if (previewOnly) {
@@ -502,4 +517,118 @@ export async function getUpcomingSevenDaysSchedule({ user, venueId, now = new Da
     gateLabel: user?.gateLabel || null,
     days,
   };
+}
+
+export function summarizeOfflineSyncResults(results = []) {
+  let syncedCount = 0;
+  let skippedAlreadyCheckedIn = 0;
+  let rejectedCount = 0;
+
+  for (const r of results) {
+    if (r?.valid) {
+      syncedCount += 1;
+    } else if (r?.code === 'ALREADY_SCANNED') {
+      skippedAlreadyCheckedIn += 1;
+    } else {
+      rejectedCount += 1;
+    }
+  }
+
+  return {
+    totalProcessed: results.length,
+    syncedCount,
+    skippedAlreadyCheckedIn,
+    rejectedCount,
+    results,
+  };
+}
+
+/**
+ * Download an encrypted-signature gate manifest for a show so Staff can verify
+ * QR tickets offline inside weak-network multiplexes and sync check-ins later.
+ */
+export async function getOfflineGateManifest({ showId, scannerUser }) {
+  const show = await Show.findById(showId)
+    .populate('eventId', 'title durationMinutes')
+    .populate('venueId', 'name city screenName')
+    .lean();
+
+  if (!show) {
+    throw new AppError('Showtime not found', 404);
+  }
+
+  const venueAccess = checkStaffVenueAccess(scannerUser, show.venueId);
+  if (!venueAccess.allowed) {
+    throw new AppError(venueAccess.message, 403);
+  }
+
+  const bookings = await Booking.find({
+    showId,
+    paymentStatus: 'paid',
+  })
+    .populate('userId', 'name')
+    .lean();
+
+  return {
+    manifestVersion: 1,
+    issuedAt: new Date().toISOString(),
+    show: {
+      _id: show._id,
+      eventTitle: show.eventId?.title || 'Event',
+      durationMinutes: show.eventId?.durationMinutes || 120,
+      venueId: show.venueId?._id || null,
+      venueName: show.venueId?.name || 'Venue',
+      screenName: show.venueId?.screenName || '',
+      city: show.venueId?.city || '',
+      startTime: show.startTime,
+    },
+    tickets: bookings.map((b) => ({
+      bookingCode: b.bookingCode,
+      qrSignature: b.qrSignature || '',
+      holderName: b.userId?.name || 'Customer',
+      seats: (b.seats || []).map((s) => s.seatId),
+      checkedInSeats: b.checkedInSeats || [],
+      entryStatus: b.entryStatus || 'pending',
+    })),
+  };
+}
+
+/**
+ * Reconcile offline-queued gate scans idempotently once connectivity resumes.
+ */
+export async function syncOfflineGateScans({ scans = [], scannerUser }) {
+  if (!Array.isArray(scans) || scans.length === 0) {
+    throw new AppError('Provide at least one offline scan record to sync', 400);
+  }
+  if (scans.length > 100) {
+    throw new AppError('Offline sync batch cannot exceed 100 scans at a time', 400);
+  }
+
+  const nowMs = Date.now();
+  const results = [];
+
+  for (const item of scans) {
+    const candidateTime = item?.scannedAt ? new Date(item.scannedAt) : new Date(nowMs);
+    const effectiveTime =
+      !Number.isNaN(candidateTime.getTime()) && candidateTime.getTime() <= nowMs + 60_000
+        ? candidateTime
+        : new Date(nowMs);
+
+    const res = await scanAndValidateTicket({
+      qrPayload: item?.qrPayload || item?.bookingCode || '',
+      scannerUser,
+      seatsToCheckIn: item?.seatsToCheckIn || null,
+      previewOnly: false,
+      now: effectiveTime,
+    });
+    results.push({
+      offlineId: item?.offlineId || null,
+      bookingCode: res.ticket?.bookingCode || '',
+      valid: res.valid,
+      code: res.code,
+      message: res.message,
+    });
+  }
+
+  return summarizeOfflineSyncResults(results);
 }

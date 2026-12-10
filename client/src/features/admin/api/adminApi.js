@@ -182,4 +182,24 @@ export const adminApi = {
     const { data } = await apiClient.patch(`/admin/snacks/${id}`, payload);
     return data.snack;
   },
+
+  async getSupportTickets(status = 'all') {
+    const { data } = await apiClient.get('/admin/support', { params: { status } });
+    return data.tickets || [];
+  },
+
+  async resolveSupportTicket(ticketId, payload) {
+    const { data } = await apiClient.patch(`/admin/support/${ticketId}/resolve`, payload);
+    return data;
+  },
+
+  async getCorporateRequests(status = 'all') {
+    const { data } = await apiClient.get('/admin/corporate-requests', { params: { status } });
+    return data.requests || [];
+  },
+
+  async reviewCorporateRequest(requestId, payload) {
+    const { data } = await apiClient.patch(`/admin/corporate-requests/${requestId}`, payload);
+    return data.corporateRequest;
+  },
 };

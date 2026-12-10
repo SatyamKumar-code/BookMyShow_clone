@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BellRing, Calendar, Clock, MapPin, Play, Star, ThumbsUp, Users } from 'lucide-react';
+import { ArrowLeft, BellRing, Calendar, Clock, Heart, MapPin, Play, Star, ThumbsUp, Users } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../../app/queryKeys.js';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import {
@@ -36,6 +37,12 @@ export function EventDetailsPage() {
     enabled: Boolean(id && isAuthenticated && user?.role === 'user'),
   });
 
+  const releaseNotifyQuery = useQuery({
+    queryKey: ['events', id, 'notify-release', user?.id],
+    queryFn: () => eventsApi.getReleaseNotifyStatus(id),
+    enabled: Boolean(id && isAuthenticated && user?.role === 'user'),
+  });
+
   const toggleInterestedMutation = useMutation({
     mutationFn: () => eventsApi.toggleInterested(id),
     onSuccess: (res) => {
@@ -49,9 +56,38 @@ export function EventDetailsPage() {
     onError: (err) => showToast(err.message, 'error'),
   });
 
+  const toggleReleaseNotifyMutation = useMutation({
+    mutationFn: () => eventsApi.toggleReleaseNotify(id),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['events', id, 'notify-release'] });
+      showToast(
+        res.subscribed
+          ? "Booking Alert ON! We'll email & notify you when shows open."
+          : 'Booking open alert turned off.',
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
   const waitlistMutation = useMutation({
     mutationFn: (showId) => eventsApi.joinWaitlist({ showId, seatsWanted: 2 }),
     onSuccess: (res) => showToast(res.message || 'Joined waitlist!', 'success'),
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const followVenueMutation = useMutation({
+    mutationFn: (venueId) => eventsApi.toggleFollowVenue(venueId),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      queryClient.invalidateQueries({ queryKey: ['events', 'recommended'] });
+      showToast(
+        res.following
+          ? `Following ${res.venueName}! You'll get new show alerts.`
+          : `Unfollowed ${res.venueName}`,
+        'success'
+      );
+    },
     onError: (err) => showToast(err.message, 'error'),
   });
   const showsQuery = useEventShowsQuery(id, {
@@ -218,6 +254,30 @@ export function EventDetailsPage() {
                     )
                   </span>
                 </button>
+
+                {event.releaseStatus === 'coming_soon' && (
+                  <button
+                    type="button"
+                    disabled={toggleReleaseNotifyMutation.isPending}
+                    onClick={() => {
+                      if (!isAuthenticated) {
+                        openAuthModal('login');
+                        return;
+                      }
+                      toggleReleaseNotifyMutation.mutate();
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-bold transition ${
+                      releaseNotifyQuery.data?.subscribed
+                        ? 'border-amber-400 bg-amber-500 text-white'
+                        : 'border-amber-300/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                    }`}
+                  >
+                    <BellRing className="h-4 w-4" />
+                    {releaseNotifyQuery.data?.subscribed
+                      ? 'Booking Alert Enabled'
+                      : 'Notify When Bookings Open'}
+                  </button>
+                )}
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -294,7 +354,87 @@ export function EventDetailsPage() {
 
       {/* Showtimes & Venue Selection */}
       <section className="mx-auto mt-8 max-w-7xl px-4">
+        {event.releaseStatus === 'coming_soon' && venues.length === 0 && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
+            <div>
+              <span className="rounded bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                Coming Soon
+              </span>
+              <h2 className="mt-1.5 text-base font-bold text-amber-950">
+                Bookings haven&apos;t opened yet — releasing {formatShortDate(event.releaseDate)}
+              </h2>
+              <p className="mt-0.5 text-xs text-amber-800">
+                Tap Notify Me to receive an instant email and in-app alert the second cinemas open showtimes.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={toggleReleaseNotifyMutation.isPending}
+              onClick={() => {
+                if (!isAuthenticated) {
+                  openAuthModal('login');
+                  return;
+                }
+                toggleReleaseNotifyMutation.mutate();
+              }}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold shadow-sm transition ${
+                releaseNotifyQuery.data?.subscribed
+                  ? 'bg-bms-green text-white'
+                  : 'bg-bms-crimson text-white hover:bg-bms-crimson-hover'
+              }`}
+            >
+              <BellRing className="h-4 w-4" />
+              {releaseNotifyQuery.data?.subscribed ? 'Alert Enabled ✓' : 'Notify Me When Live'}
+            </button>
+          </div>
+        )}
+
         <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          {/* BookMyShow Language & Format Quick Selector */}
+          {(showsData?.formatLanguageCombos || []).length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-gray-100 pb-3">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-bms-muted">
+                Language &amp; Format:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLanguage('All');
+                  setSelectedFormat('All');
+                }}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  selectedLanguage === 'All' && selectedFormat === 'All'
+                    ? 'border-bms-crimson bg-bms-crimson text-white'
+                    : 'border-gray-200 bg-gray-50 text-bms-text hover:bg-gray-100'
+                }`}
+              >
+                All Experiences
+              </button>
+              {showsData.formatLanguageCombos.map((combo) => {
+                const isSelectedCombo =
+                  selectedLanguage === combo.language && selectedFormat === combo.format;
+                return (
+                  <button
+                    key={`${combo.language}-${combo.format}`}
+                    type="button"
+                    onClick={() => {
+                      setSelectedLanguage(combo.language);
+                      setSelectedFormat(combo.format);
+                    }}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      isSelectedCombo
+                        ? 'border-bms-crimson bg-bms-crimson/10 text-bms-crimson'
+                        : 'border-gray-200 bg-white text-bms-text hover:border-bms-crimson/60'
+                    }`}
+                  >
+                    {combo.language} · {combo.format}{' '}
+                    <span className="text-[10px] opacity-70">({combo.count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 pb-4">
             {/* Date Picker Strip */}
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -415,7 +555,34 @@ export function EventDetailsPage() {
                 className="flex flex-col justify-between gap-4 py-5 md:flex-row md:items-center"
               >
                 <div className="md:w-1/3">
-                  <h3 className="text-sm font-bold text-bms-text">{venue.name}</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-bms-text">{venue.name}</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          openAuthModal('login');
+                          return;
+                        }
+                        followVenueMutation.mutate(venue._id);
+                      }}
+                      title="Follow cinema for new show alerts"
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                        (user?.favoriteVenues || []).includes(venue._id)
+                          ? 'border-bms-crimson bg-bms-crimson/10 text-bms-crimson'
+                          : 'border-gray-200 text-bms-muted hover:border-bms-crimson hover:text-bms-crimson'
+                      }`}
+                    >
+                      <Heart
+                        className={`h-2.5 w-2.5 ${
+                          (user?.favoriteVenues || []).includes(venue._id)
+                            ? 'fill-bms-crimson'
+                            : ''
+                        }`}
+                      />
+                      {(user?.favoriteVenues || []).includes(venue._id) ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-bms-muted">
                     <MapPin className="h-3.5 w-3.5 text-bms-crimson" />
                     {venue.address || venue.city} · {venue.screenName}
@@ -468,10 +635,10 @@ export function EventDetailsPage() {
                         ? 'border-amber-500 text-amber-700 hover:bg-amber-500 hover:text-white'
                         : 'border-bms-green text-bms-green hover:bg-bms-green hover:text-white';
                     const statusLabel = isAlmostFull
-                      ? `Almost Full · ${show.availableCount} left`
+                      ? `${show.format} · Almost Full (${show.availableCount})`
                       : isFillingFast
-                        ? `Filling Fast · ${show.availableCount} left`
-                        : `${show.format} · ${show.availableCount} left`;
+                        ? `${show.format} · Filling Fast (${show.availableCount})`
+                        : `${show.language || 'EN'} · ${show.format} (${show.availableCount})`;
 
                     return (
                       <Link

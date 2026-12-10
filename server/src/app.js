@@ -13,6 +13,7 @@ import eventsRoutes from './features/events/events.routes.js';
 import bookingsRoutes from './features/bookings/bookings.routes.js';
 import notificationsRoutes from './features/notifications/notifications.routes.js';
 import staffRoutes from './features/staff/staff.routes.js';
+import supportRoutes from './features/support/support.routes.js';
 import dns from "node:dns";
 
 export function createApp() {
@@ -81,6 +82,7 @@ export function createApp() {
   app.use('/api/bookings', bookingsRoutes);
   app.use('/api/notifications', notificationsRoutes);
   app.use('/api/staff', staffRoutes);
+  app.use('/api/support', supportRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

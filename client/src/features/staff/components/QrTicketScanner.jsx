@@ -7,14 +7,24 @@ import {
   CheckCircle2,
   ImageUp,
   QrCode,
+  RefreshCw,
   Search,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
+import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { staffApi } from '../api/staffApi.js';
+import {
+  clearOfflineScanQueue,
+  getCachedManifestsMap,
+  getOfflineScanQueue,
+  validateAndQueueOfflineScan,
+} from '../utils/offlineGateStore.js';
 
 function playScanFeedback(kind, soundEnabled) {
   try {
@@ -62,6 +72,7 @@ function playScanFeedback(kind, soundEnabled) {
 }
 
 export function QrTicketScanner({ onScanComplete }) {
+  const { showToast } = useToast();
   const scannerElementId = useId().replace(/:/g, '_');
   const html5QrRef = useRef(null);
   const lastScannedRef = useRef({ text: '', time: 0 });
@@ -75,6 +86,14 @@ export function QrTicketScanner({ onScanComplete }) {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [selectedSeatsForCheckIn, setSelectedSeatsForCheckIn] = useState([]);
   const [isValidating, setIsValidating] = useState(false);
+  const [isSyncingQueue, setIsSyncingQueue] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [offlineQueueCount, setOfflineQueueCount] = useState(() => getOfflineScanQueue().length);
+  const [cachedManifestCount, setCachedManifestCount] = useState(
+    () => Object.keys(getCachedManifestsMap()).length
+  );
   const [scanResult, setScanResult] = useState(null);
 
   async function stopCamera() {
@@ -93,17 +112,73 @@ export function QrTicketScanner({ onScanComplete }) {
     setCameraActive(false);
   }
 
+  async function handleSyncOfflineQueue() {
+    const queue = getOfflineScanQueue();
+    if (queue.length === 0 || isSyncingQueue) return;
+    setIsSyncingQueue(true);
+    try {
+      const summary = await staffApi.syncOfflineScans(queue);
+      clearOfflineScanQueue();
+      setOfflineQueueCount(0);
+      showToast(
+        `Synced offline scans: ${summary.syncedCount} checked in, ${summary.skippedAlreadyCheckedIn} already scanned.`,
+        'success'
+      );
+      if (onScanComplete) onScanComplete(summary);
+    } catch (err) {
+      showToast(err.message || 'Offline sync failed — will retry when online.', 'error');
+    } finally {
+      setIsSyncingQueue(false);
+    }
+  }
+
   useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      handleSyncOfflineQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    const refreshCounts = () => {
+      setOfflineQueueCount(getOfflineScanQueue().length);
+      setCachedManifestCount(Object.keys(getCachedManifestsMap()).length);
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', refreshCounts);
     return () => {
       stopCamera();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', refreshCounts);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function runOfflineFallback(trimmedPayload) {
+    const offlineResult = validateAndQueueOfflineScan(trimmedPayload);
+    setOfflineQueueCount(getOfflineScanQueue().length);
+    setScanResult(offlineResult);
+    setSelectedSeatsForCheckIn([]);
+    if (offlineResult.valid) {
+      playScanFeedback('success', soundEnabled);
+    } else if (offlineResult.code === 'TOO_EARLY') {
+      playScanFeedback('warn', soundEnabled);
+    } else {
+      playScanFeedback('error', soundEnabled);
+    }
+  }
 
   async function submitPayload(rawPayload, overrideOptions = null) {
     const trimmed = String(rawPayload || '').trim();
     if (!trimmed) return;
 
     setLastSubmittedPayload(trimmed);
+    if (!isOnline) {
+      runOfflineFallback(trimmed);
+      return;
+    }
+
     setIsValidating(true);
     try {
       const options = overrideOptions || (partialMode ? { previewOnly: true } : {});
@@ -128,13 +203,17 @@ export function QrTicketScanner({ onScanComplete }) {
         onScanComplete(result);
       }
     } catch (err) {
-      playScanFeedback('error', soundEnabled);
-      setScanResult({
-        valid: false,
-        code: 'ERROR',
-        message: err.message || 'Failed to validate ticket',
-        ticket: null,
-      });
+      if (!err?.status || err?.code === 'ERR_NETWORK') {
+        runOfflineFallback(trimmed);
+      } else {
+        playScanFeedback('error', soundEnabled);
+        setScanResult({
+          valid: false,
+          code: 'ERROR',
+          message: err.message || 'Failed to validate ticket',
+          ticket: null,
+        });
+      }
     } finally {
       setIsValidating(false);
     }
@@ -243,9 +322,28 @@ export function QrTicketScanner({ onScanComplete }) {
           <div className="flex items-center gap-2">
             <QrCode className="h-5 w-5 text-bms-crimson" />
             <h3 className="text-base font-bold text-bms-text">QR Gate Scanner</h3>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                isOnline ? 'bg-bms-green/10 text-bms-green' : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+              {isOnline ? 'Online' : 'Offline Mode'}
+            </span>
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {offlineQueueCount > 0 && (
+              <button
+                type="button"
+                disabled={!isOnline || isSyncingQueue}
+                onClick={handleSyncOfflineQueue}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-amber-600 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingQueue ? 'animate-spin' : ''}`} />
+                Sync Offline ({offlineQueueCount})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
@@ -303,6 +401,11 @@ export function QrTicketScanner({ onScanComplete }) {
             />
           </div>
         </div>
+
+        <p className="text-[11px] text-bms-muted">
+          Offline resilience: <strong>{cachedManifestCount}</strong> show manifest(s) cached on
+          this device.
+        </p>
 
         {/* Camera Viewport */}
         <div className="overflow-hidden rounded-lg border border-dashed border-gray-300 bg-gray-950/5">
@@ -433,9 +536,33 @@ export function QrTicketScanner({ onScanComplete }) {
 
                     {scanResult.ticket.remainingSeats?.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-[11px] font-semibold text-bms-text">
-                          Awaiting Entry ({scanResult.ticket.remainingSeats.length}) — select seats arriving now:
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] font-semibold text-bms-text">
+                            Awaiting Entry ({scanResult.ticket.remainingSeats.length}) — select passes arriving now:
+                          </p>
+                          {scanResult.ticket.remainingSeats.length > 1 && lastSubmittedPayload && (
+                            <div className="flex flex-wrap gap-1">
+                              {[1, 2].map(
+                                (count) =>
+                                  count < scanResult.ticket.remainingSeats.length && (
+                                    <button
+                                      key={count}
+                                      type="button"
+                                      onClick={() =>
+                                        submitPayload(lastSubmittedPayload, {
+                                          checkInCount: count,
+                                          previewOnly: false,
+                                        })
+                                      }
+                                      className="rounded bg-bms-slate px-2 py-0.5 text-[10px] font-bold text-white hover:bg-bms-slate-dark"
+                                    >
+                                      Admit {count}
+                                    </button>
+                                  )
+                              )}
+                            </div>
+                          )}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {scanResult.ticket.remainingSeats.map((seatId) => {
                             const checked = selectedSeatsForCheckIn.includes(seatId);

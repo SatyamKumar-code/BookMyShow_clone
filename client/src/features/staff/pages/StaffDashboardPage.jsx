@@ -1,16 +1,38 @@
 import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CalendarDays, CheckSquare, MapPin, QrCode, Ticket } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, CalendarDays, CheckSquare, Coffee, Download, MapPin, QrCode, Ticket } from 'lucide-react';
+import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { staffApi } from '../api/staffApi.js';
 import { QrTicketScanner } from '../components/QrTicketScanner.jsx';
+import { getCachedManifestsMap, saveShowManifest } from '../utils/offlineGateStore.js';
 
 export function StaffDashboardPage() {
   const queryClient = useQueryClient();
   const { user, isAdmin } = useAuth();
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState('scanner');
   const [scanDate, setScanDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [cachedManifests, setCachedManifests] = useState(() => getCachedManifestsMap());
+  const [cachingShowId, setCachingShowId] = useState('');
+
+  async function handleCacheManifest(showId) {
+    setCachingShowId(showId);
+    try {
+      const manifest = await staffApi.getShowManifest(showId);
+      const nextMap = saveShowManifest(manifest);
+      setCachedManifests({ ...nextMap });
+      showToast(
+        `Offline Manifest cached (${manifest.tickets.length} ticket(s)) for ${manifest.show.eventTitle}.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message || 'Failed to cache manifest', 'error');
+    } finally {
+      setCachingShowId('');
+    }
+  }
 
   const myScansQuery = useQuery({
     queryKey: ['staff', 'my-scans', scanDate],
@@ -21,6 +43,25 @@ export function StaffDashboardPage() {
     queryKey: ['staff', 'upcoming-7days'],
     queryFn: staffApi.getUpcomingSevenDays,
   });
+
+  const concessionsQuery = useQuery({
+    queryKey: ['staff', 'concessions'],
+    queryFn: () => staffApi.getStaffConcessions('all'),
+  });
+
+  const updateConcessionMutation = useMutation({
+    mutationFn: staffApi.updateConcessionStatus,
+    onSuccess: (ord) => {
+      queryClient.invalidateQueries({ queryKey: ['staff', 'concessions'] });
+      showToast(`Order ${ord.orderCode} updated to ${ord.status.toUpperCase()}`, 'success');
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const concessionOrders = concessionsQuery.data || [];
+  const activeConcessionCount = concessionOrders.filter(
+    (o) => o.status === 'preparing' || o.status === 'ready'
+  ).length;
 
   const assignedVenue =
     scheduleQuery.data?.assignedVenue || myScansQuery.data?.assignedVenue || user?.assignedVenue;
@@ -160,6 +201,17 @@ export function StaffDashboardPage() {
           >
             Next 7 Days Booked Tickets ({sevenDayTotalBooked})
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('concessions')}
+            className={`whitespace-nowrap border-b-2 pb-3 transition ${
+              activeTab === 'concessions'
+                ? 'border-bms-crimson text-bms-crimson'
+                : 'border-transparent text-bms-muted hover:text-bms-text'
+            }`}
+          >
+            Concession Queue ({activeConcessionCount})
+          </button>
         </div>
       </div>
 
@@ -267,11 +319,117 @@ export function StaffDashboardPage() {
                           {show.bookedTickets} / {show.totalSeats} Booked
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        disabled={cachingShowId === show._id}
+                        onClick={() => handleCacheManifest(show._id)}
+                        className="mt-2.5 inline-flex w-full items-center justify-center gap-1 rounded border border-gray-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-bms-text hover:bg-gray-100 disabled:opacity-60"
+                      >
+                        <Download className="h-3 w-3 text-bms-crimson" />
+                        {cachingShowId === show._id
+                          ? 'Downloading Manifest...'
+                          : cachedManifests[show._id]
+                            ? `Cached Offline (${cachedManifests[show._id].tickets?.length || 0} tickets) · Refresh`
+                            : 'Cache Offline Manifest'}
+                      </button>
                     </div>
                   ))}
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {activeTab === 'concessions' && (
+          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Coffee className="h-4 w-4 text-bms-crimson" />
+                <h3 className="text-sm font-bold text-bms-text">
+                  Venue F&amp;B Concession Prep &amp; Handover Queue
+                </h3>
+              </div>
+              <span className="text-xs text-bms-muted">
+                {activeConcessionCount} active order(s)
+              </span>
+            </div>
+
+            {concessionsQuery.isLoading ? (
+              <p className="py-8 text-center text-xs text-bms-muted">Loading concession orders...</p>
+            ) : concessionOrders.length === 0 ? (
+              <p className="py-8 text-center text-xs text-bms-muted">
+                No post-booking snack orders queued yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {concessionOrders.map((ord) => (
+                  <div
+                    key={ord._id}
+                    className="flex flex-col justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-xs sm:flex-row sm:items-center"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-bms-text">{ord.orderCode}</span>
+                        <span className="rounded bg-bms-slate px-2 py-0.5 text-[10px] font-bold text-white">
+                          PIN {ord.pickupPin}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            ord.status === 'ready'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : ord.status === 'delivered'
+                                ? 'bg-gray-200 text-gray-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {ord.status}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-bms-text">
+                        {(ord.items || []).map((i) => `${i.name} × ${i.quantity}`).join(', ')}
+                      </p>
+                      <p className="text-[11px] text-bms-muted">
+                        Customer: <strong>{ord.userId?.name || 'Guest'}</strong> ·{' '}
+                        {ord.deliveryMode === 'in_seat'
+                          ? `In-Seat Delivery (${ord.seatLabel})`
+                          : 'Counter Pickup'}{' '}
+                        · Booking {ord.bookingCode}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ord.status === 'preparing' && (
+                        <button
+                          type="button"
+                          disabled={updateConcessionMutation.isPending}
+                          onClick={() =>
+                            updateConcessionMutation.mutate({ orderId: ord._id, status: 'ready' })
+                          }
+                          className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          Mark Ready
+                        </button>
+                      )}
+                      {(ord.status === 'preparing' || ord.status === 'ready') && (
+                        <button
+                          type="button"
+                          disabled={updateConcessionMutation.isPending}
+                          onClick={() =>
+                            updateConcessionMutation.mutate({
+                              orderId: ord._id,
+                              status: 'delivered',
+                            })
+                          }
+                          className="rounded-md border border-bms-slate bg-white px-3 py-1.5 text-xs font-bold text-bms-slate hover:bg-gray-100 disabled:opacity-60"
+                        >
+                          Mark Delivered
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

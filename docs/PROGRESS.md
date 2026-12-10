@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** All Phases (0–48) Complete — Production-ready release verified.
+**Current Status:** All Phases (0–61) Complete — Production-ready release verified.
 
 ---
 
@@ -262,4 +262,61 @@
 - [x] Add automated unit & integration tests for Occupancy thresholds, Reschedule rules, BMS Pass waivers, Split-Pay math, GST breakdown & 2FA guards
 
 ## Phase 48: Final Full Verification & Documentation Sync
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Operations Resilience, B2B & Personalization Roadmap (`docs/OPERATIONS_ENTERPRISE_ROADMAP.md`)
+
+## Phase 49: Customer Support Desk & Admin Goodwill Wallet Adjustments
+- [x] Create `SupportTicket` model, customer endpoints (`/api/support/my`, `/api/support`), and Admin resolution endpoint with `admin_adjustment` BMS Wallet credit
+- [x] Build Customer support issue drawer on `MyBookingsPage`/`TicketPage` and Admin `SupportDeskPanel` tab
+
+## Phase 50: Offline Gate QR Manifest & Auto-Sync for Staff
+- [x] Implement `GET /api/staff/manifest/:showId` and idempotent `POST /api/staff/sync-offline` batch merge endpoint
+- [x] Add browser manifest cache, offline QR fallback queue, and auto-sync in `StaffDashboardPage` & `QrTicketScanner`
+
+## Phase 51: B2B Corporate GSTIN Invoicing & Bulk Group Requests (`> 6` Seats)
+- [x] Extend `Booking` (`customerGstin`, `companyName`) with GSTIN validation + create `CorporateRequest` endpoints
+- [x] Add optional GSTIN fields in `CheckoutPage`/`GstInvoiceModal` and bulk request modal on `SeatSelectionPage` + Admin approval UI
+
+## Phase 52: Favorite Venues (`Follow Cinema`) & Personalized `"Recommended For You"` Feed
+- [x] Add `User.favoriteVenues`, `POST /api/events/venues/:venueId/follow`, `GET /api/events/recommended` & new-show alerts for followers
+- [x] Add Follow Cinema chip in `EventDetailsPage` and `"Recommended For You"` carousel on `HomePage`
+
+## Phase 53: Enterprise Operations & Personalization Regression Tests (`node:test`)
+- [x] Add unit & integration tests for Support goodwill credit, Offline manifest/sync, GSTIN & bulk bounds, and Recommendation scoring
+
+## Phase 54: Final Full Verification & Documentation Sync
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Next-Gen Ticketing, Formats, GA Zones & F&B Concessions Roadmap (`docs/NEXT_GEN_TICKETING_ROADMAP.md`)
+
+## Phase 55: Checkout Idempotency Guard, Anti-Scalper Lock Cap & Orphan Order Sweeper
+- [x] Implement Redis/memory `requireIdempotency` middleware on checkout, wallet top-up, and gift card purchase routes
+- [x] Enforce `MAX_ACTIVE_LOCKS_PER_USER = 10` across active shows and schedule orphan `pending` order cleanup
+- [x] Send stable `X-Idempotency-Key` headers from `CheckoutPage.jsx` & `bookingsApi.js`
+
+## Phase 56: Per-Show Language & Format Selector (`IMAX`, `4DX`, `2D/3D`) + Coming Soon Alerts
+- [x] Extend `Show` (`language`, `format`) and `Event` (`releaseStatus`, `releaseDate`, `releaseSubscribers`) with release notification triggers
+- [x] Update Admin `EventFormModal` / Show scheduler and build Language & Format selector + Coming Soon `"Notify Me"` UI on `EventDetailsPage` & `HomePage`
+
+## Phase 57: Secure P2P Ticket Transfer & Sold-Out Face-Value Resale Pool
+- [x] Add `qrNonce` rotation + `POST /api/bookings/:bookingCode/transfer` and face-value Resale pool endpoints for sold-out shows
+- [x] Add `"Transfer Ticket"`, `"List at Face Value"`, and sold-out resale claim UI in `MyBookingsPage`, `TicketPage`, and `SeatSelectionPage`
+
+## Phase 58: General Admission & Standing Zones (Concerts, Standup & Sports)
+- [x] Add `seatingMode: 'general_admission'` zone capacity schemas, atomic zone locking, and headcount-aware Staff QR check-in
+- [x] Build Admin GA Zone configurator, customer Zone Quantity Picker in `SeatSelectionPage`, and headcount progress in `QrTicketScanner`
+
+## Phase 59: Post-Booking F&B Concession Orders & Staff Kitchen Fulfillment Queue
+- [x] Create `ConcessionOrder` schema, customer post-booking snack endpoints, and venue-scoped Staff kitchen fulfillment APIs
+- [x] Add `"Order Snacks & Combos"` modal on `TicketPage` / `MyBookingsPage` and `"Concession Queue"` tab in `StaffDashboardPage`
+
+## Phase 60: Next-Gen Ticketing Regression Tests (`node:test`)
+- [x] Add automated unit & Express HTTP tests covering Idempotency guard, Format/Coming Soon, Ticket Transfer `qrNonce`, GA zones, and Concession queue RBAC
+
+## Phase 61: Final Full Verification & Documentation Sync
 - [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -59,7 +59,16 @@ export function CheckoutPage() {
   const [giftCardCodeInput, setGiftCardCodeInput] = useState('');
   const [giftCardPinInput, setGiftCardPinInput] = useState('');
   const [appliedGiftCard, setAppliedGiftCard] = useState(null);
+  const [useB2bGstin, setUseB2bGstin] = useState(false);
+  const [companyName, setCompanyName] = useState('');
+  const [customerGstin, setCustomerGstin] = useState('');
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
+
+  const checkoutSeedRef = useRef(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+  );
 
   const snacksQuery = useQuery({
     queryKey: ['bookings', 'snacks'],
@@ -176,6 +185,25 @@ export function CheckoutPage() {
       .filter((item) => item.quantity > 0);
   }, [availableSnacks, snackQuantities]);
 
+  const orderIdempotencyKey = useMemo(() => {
+    if (!lockData?.showId) return '';
+    const snacksSig = selectedSnacksList.map((s) => `${s.snackId}x${s.quantity}`).join('.');
+    const rawFingerprint = [
+      lockData.showId,
+      lockData.seats.map((s) => s.seatId).join('.'),
+      appliedPromo?.code || '',
+      snacksSig,
+      useWallet ? 'W1' : 'W0',
+      appliedGiftCard?.code || '',
+      useB2bGstin ? customerGstin.trim() : '',
+    ].join(':');
+    let hash = 0;
+    for (let i = 0; i < rawFingerprint.length; i += 1) {
+      hash = (hash * 31 + rawFingerprint.charCodeAt(i)) >>> 0;
+    }
+    return `ord_${checkoutSeedRef.current}_${hash.toString(36)}`;
+  }, [lockData, selectedSnacksList, appliedPromo, useWallet, appliedGiftCard, useB2bGstin, customerGstin]);
+
   const pricing = useMemo(() => {
     if (!activeSession) {
       return { subtotal: 0, snacksTotal: 0, convenienceFee: 0, discountAmount: 0, totalAmount: 0 };
@@ -288,6 +316,9 @@ export function CheckoutPage() {
             useWallet: Boolean(useWallet && walletBalance > 0),
             giftCardCode: appliedGiftCard?.code || '',
             giftCardPin: appliedGiftCard?.pin || '',
+            customerGstin: useB2bGstin ? customerGstin.trim() : '',
+            companyName: useB2bGstin ? companyName.trim() : '',
+            idempotencyKey: orderIdempotencyKey,
           })
         : legacyOrder;
 
@@ -298,6 +329,7 @@ export function CheckoutPage() {
           !(order.walletAmountUsed > 0);
         verifyMutation.mutate({
           bookingId: order._id,
+          idempotencyKey: `verify_${order._id}`,
           paymentMethod:
             order.onlinePayableAmount === 0
               ? isOnlyGiftCard
@@ -331,6 +363,7 @@ export function CheckoutPage() {
         handler(response) {
           verifyMutation.mutate({
             bookingId: order._id,
+            idempotencyKey: `verify_${order._id}`,
             razorpayOrderId: response.razorpay_order_id,
             razorpayPaymentId: response.razorpay_payment_id,
             razorpaySignature: response.razorpay_signature,
@@ -576,6 +609,41 @@ export function CheckoutPage() {
                     {validateGiftCardMutation.isPending ? 'Checking...' : 'Apply'}
                   </button>
                 </form>
+              )}
+            </div>
+          )}
+
+          {/* Optional B2B Company GSTIN Panel */}
+          {lockData && (
+            <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-bold text-bms-text">
+                <span>Need a B2B GST Tax Invoice? (Optional)</span>
+                <input
+                  type="checkbox"
+                  checked={useB2bGstin}
+                  onChange={(e) => setUseB2bGstin(e.target.checked)}
+                  className="rounded text-bms-crimson focus:ring-bms-crimson"
+                />
+              </label>
+
+              {useB2bGstin && (
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="Company Name (e.g. Acme Tech)"
+                    className="rounded-md border border-gray-300 px-3 py-2 text-xs focus:border-bms-crimson focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    maxLength={15}
+                    value={customerGstin}
+                    onChange={(e) => setCustomerGstin(e.target.value.toUpperCase())}
+                    placeholder="15-Char GSTIN (e.g. 27AABCU9603R1ZM)"
+                    className="rounded-md border border-gray-300 px-3 py-2 font-mono text-xs uppercase focus:border-bms-crimson focus:outline-none"
+                  />
+                </div>
               )}
             </div>
           )}

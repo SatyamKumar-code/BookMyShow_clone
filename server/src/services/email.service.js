@@ -278,3 +278,64 @@ export async function sendLoginAlertEmail({ toEmail, userName, ipAddress = '', u
     `Login Security Alert`
   );
 }
+
+export async function sendSupportResolutionEmail({ toEmail, userName, ticket }) {
+  if (!toEmail) return { sent: false };
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `BookMyShow Support Update (${ticket.ticketCode}): ${ticket.status.toUpperCase()}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">Support Ticket Update</h3>
+          <p>Hi <strong>${userName || 'Customer'}</strong>,</p>
+          <p>Your support ticket <strong>${ticket.ticketCode}</strong> (${ticket.subject}) has been updated to <strong>${ticket.status.toUpperCase()}</strong>.</p>
+          ${ticket.goodwillCreditAmount > 0 ? `<p style="padding: 10px; background: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; color: #065f46;"><strong>Goodwill Wallet Credit Issued:</strong> ₹${ticket.goodwillCreditAmount} has been credited to your BMS Wallet.</p>` : ''}
+          ${ticket.adminNote ? `<p><strong>Support Note:</strong> ${ticket.adminNote}</p>` : ''}
+        </div>
+      `,
+    },
+    `Support ${ticket.ticketCode}`
+  );
+}
+
+export async function sendReleaseAlertEmail({ toEmail, userName, event }) {
+  if (!toEmail) return { sent: false };
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `Bookings Open: ${event?.title || 'Upcoming Release'} on BookMyShow`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">Bookings Are Now Live!</h3>
+          <p>Hi <strong>${userName || 'Movie Buff'}</strong>,</p>
+          <p>Great news — tickets for <strong>${event?.title}</strong> are now open for booking.</p>
+          <p style="font-size: 12px; color: #666;">Formats: ${(event?.formats || ['2D']).join(', ')} · Languages: ${(event?.languages || ['English']).join(', ')}</p>
+        </div>
+      `,
+    },
+    `Release Alert ${event?.title || ''}`
+  );
+}
+
+export async function sendTicketTransferEmail({ toEmail, userName, senderName, booking }) {
+  if (!toEmail) return { sent: false };
+  const seatList = (booking?.seats || []).map((s) => s.seatId).join(', ');
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `Ticket Transferred to You: ${booking?.bookingCode} (${booking?.eventId?.title || 'BookMyShow'})`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">You Received a BookMyShow M-Ticket!</h3>
+          <p>Hi <strong>${userName || 'Movie Fan'}</strong>,</p>
+          <p><strong>${senderName || 'A friend'}</strong> transferred booking <strong>${booking?.bookingCode}</strong> to your account.</p>
+          <p><strong>Event:</strong> ${booking?.eventId?.title || 'Show'}<br/>
+             <strong>Seats:</strong> ${seatList}</p>
+          <p style="font-size: 12px; color: #666;">A fresh cryptographic QR pass has been issued under your My Bookings. The sender's previous QR is now invalid.</p>
+        </div>
+      `,
+    },
+    `Transfer ${booking?.bookingCode || ''}`
+  );
+}

@@ -6,7 +6,10 @@ import { env } from '../../config/env.js';
 import { getMetricsSnapshot } from '../../config/metrics.js';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
-import { sendCancellationRefundEmail } from '../../services/email.service.js';
+import {
+  sendCancellationRefundEmail,
+  sendReleaseAlertEmail,
+} from '../../services/email.service.js';
 import { emitSeatBlocked, emitSeatUnlocked } from '../bookings/bookings.socket.js';
 import { createInAppNotification } from '../notifications/notification.model.js';
 import { Booking } from '../bookings/booking.model.js';
@@ -19,7 +22,8 @@ import {
 } from '../bookings/entryWindow.js';
 import { User } from '../auth/auth.model.js';
 import { Event } from '../events/event.model.js';
-import { generateSeatsFromLayout, Show } from '../events/show.model.js';
+import { generateSeatsFromLayout, generateZonesFromLayout, Show } from '../events/show.model.js';
+import { normalizeGaZonesConfig } from '../bookings/gaZones.js';
 import { Venue } from '../events/venue.model.js';
 import { AuditLog } from './auditLog.model.js';
 
@@ -59,6 +63,42 @@ export async function invalidateEventsCache() {
   return deletedCount;
 }
 
+async function dispatchEventReleaseAlerts(eventDoc) {
+  if (!eventDoc?._id) return 0;
+  const freshEvent = await Event.findById(eventDoc._id)
+    .select('title formats languages releaseSubscribers releaseSubscribersCount')
+    .lean();
+  const subscriberIds = freshEvent?.releaseSubscribers || [];
+  if (subscriberIds.length === 0) return 0;
+
+  const users = await User.find({ _id: { $in: subscriberIds }, isActive: { $ne: false } })
+    .select('_id name email')
+    .lean();
+
+  for (const user of users) {
+    sendReleaseAlertEmail({
+      toEmail: user.email,
+      userName: user.name,
+      event: freshEvent,
+    }).catch(() => {});
+
+    createInAppNotification({
+      userId: user._id,
+      type: 'booking',
+      title: `Bookings Open: ${freshEvent.title}!`,
+      message: `Tickets for ${freshEvent.title} are now open for booking. Grab the best seats early!`,
+      link: `/events/${freshEvent._id}`,
+    });
+  }
+
+  await Event.updateOne(
+    { _id: freshEvent._id },
+    { $set: { releaseSubscribers: [], releaseSubscribersCount: 0 } }
+  );
+
+  return users.length;
+}
+
 export async function listAdminEvents() {
   return Event.find({}).sort({ createdAt: -1 }).lean();
 }
@@ -75,6 +115,7 @@ export async function createEvent(payload) {
     censorRating,
     castCrew,
     releaseDate,
+    releaseStatus,
     rating,
     votesCount,
     posterUrl,
@@ -107,6 +148,7 @@ export async function createEvent(payload) {
           }))
       : [],
     releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
+    releaseStatus: releaseStatus === 'coming_soon' ? 'coming_soon' : 'now_showing',
     rating: rating !== undefined ? Number(rating) : 8.5,
     votesCount: votesCount !== undefined ? Number(votesCount) : 1000,
     posterUrl,
@@ -133,6 +175,7 @@ export async function updateEvent(eventId, payload) {
     'censorRating',
     'castCrew',
     'releaseDate',
+    'releaseStatus',
     'rating',
     'votesCount',
     'posterUrl',
@@ -150,6 +193,11 @@ export async function updateEvent(eventId, payload) {
     }
   }
 
+  const existingEvent = await Event.findById(eventId).select('releaseStatus').lean();
+  if (!existingEvent) {
+    throw new AppError('Event not found', 404);
+  }
+
   const event = await Event.findByIdAndUpdate(eventId, updates, {
     new: true,
     runValidators: true,
@@ -157,6 +205,10 @@ export async function updateEvent(eventId, payload) {
 
   if (!event) {
     throw new AppError('Event not found', 404);
+  }
+
+  if (existingEvent.releaseStatus === 'coming_soon' && event.releaseStatus === 'now_showing') {
+    await dispatchEventReleaseAlerts(event);
   }
 
   await invalidateEventsCache();
@@ -183,13 +235,24 @@ export async function listVenues() {
 }
 
 export async function createVenue(payload) {
-  const { name, city, address, screenName, amenities, layoutConfig } = payload;
+  const { name, city, address, screenName, amenities, seatingMode = 'seated', zones = [], layoutConfig } = payload;
 
   if (!name || !city) {
     throw new AppError('Venue name and city are required', 400);
   }
 
-  if (!layoutConfig?.tiers?.length) {
+  const normalizedMode = seatingMode === 'general_admission' ? 'general_admission' : 'seated';
+  let normalizedZones = [];
+  let normalizedLayout = {
+    rows: Number(layoutConfig?.rows) || 8,
+    cols: Number(layoutConfig?.cols) || 12,
+    aisles: Array.isArray(layoutConfig?.aisles) ? layoutConfig.aisles.map(Number) : [6],
+    tiers: Array.isArray(layoutConfig?.tiers) ? layoutConfig.tiers : [],
+  };
+
+  if (normalizedMode === 'general_admission') {
+    normalizedZones = normalizeGaZonesConfig(zones);
+  } else if (!normalizedLayout.tiers.length) {
     throw new AppError('At least one seat pricing tier is required', 400);
   }
 
@@ -197,15 +260,12 @@ export async function createVenue(payload) {
     name,
     city,
     address: address || '',
-    screenName: screenName || 'Audi 1',
+    screenName: screenName || (normalizedMode === 'general_admission' ? 'Main Arena' : 'Audi 1'),
     amenities:
       Array.isArray(amenities) && amenities.length > 0 ? amenities : ['M-Ticket', 'Food Court'],
-    layoutConfig: {
-      rows: Number(layoutConfig.rows) || 8,
-      cols: Number(layoutConfig.cols) || 12,
-      aisles: Array.isArray(layoutConfig.aisles) ? layoutConfig.aisles.map(Number) : [6],
-      tiers: layoutConfig.tiers,
-    },
+    seatingMode: normalizedMode,
+    zones: normalizedZones,
+    layoutConfig: normalizedLayout,
   });
 
   return venue.toObject();
@@ -220,11 +280,23 @@ export async function listAdminShows() {
     .lean();
 
   return shows.map((show) => {
-    const totalSeats = show.seats.length;
-    const bookedSeatIds = show.seats.filter((s) => s.status === 'booked').map((s) => s.seatId);
-    const lockedSeats = show.seats.filter(
-      (s) => s.status === 'locked' && s.lockExpiresAt && new Date(s.lockExpiresAt) > new Date()
-    ).length;
+    const isGa = show.seatingMode === 'general_admission';
+    const totalSeats = isGa
+      ? (show.zones || []).reduce((sum, z) => sum + (Number(z.totalCapacity) || 0), 0)
+      : show.seats.length;
+    const bookedSeatIds = isGa
+      ? []
+      : show.seats.filter((s) => s.status === 'booked').map((s) => s.seatId);
+    const bookedSeats = isGa
+      ? (show.zones || []).reduce((sum, z) => sum + (Number(z.bookedCount) || 0), 0)
+      : bookedSeatIds.length;
+    const lockedSeats = isGa
+      ? (show.gaLocks || [])
+          .filter((l) => l.lockExpiresAt && new Date(l.lockExpiresAt) > new Date())
+          .reduce((sum, l) => sum + (Number(l.quantity) || 0), 0)
+      : show.seats.filter(
+          (s) => s.status === 'locked' && s.lockExpiresAt && new Date(s.lockExpiresAt) > new Date()
+        ).length;
 
     return {
       _id: show._id,
@@ -234,11 +306,12 @@ export async function listAdminShows() {
       startTime: show.startTime,
       format: show.format,
       language: show.language,
+      seatingMode: show.seatingMode || 'seated',
       totalSeats,
-      bookedSeats: bookedSeatIds.length,
+      bookedSeats,
       bookedSeatIds,
       lockedSeats,
-      blockedSeats: show.seats.filter((s) => s.status === 'blocked').length,
+      blockedSeats: isGa ? 0 : show.seats.filter((s) => s.status === 'blocked').length,
       isCancelled: Boolean(show.isCancelled),
       cancelReason: show.cancelReason || '',
     };
@@ -636,8 +709,10 @@ export async function scheduleShow(payload) {
     );
   }
 
+  const venueMode = venue.seatingMode === 'general_admission' ? 'general_admission' : 'seated';
   const layout = customLayoutConfig || venue.layoutConfig;
-  const seats = generateSeatsFromLayout(layout);
+  const seats = venueMode === 'seated' ? generateSeatsFromLayout(layout) : [];
+  const zones = venueMode === 'general_admission' ? generateZonesFromLayout(venue.zones) : [];
 
   const show = await Show.create({
     eventId: event._id,
@@ -647,15 +722,49 @@ export async function scheduleShow(payload) {
     format: format || event.formats?.[0] || '2D',
     language: language || event.languages?.[0] || 'English',
     pricingConfig: { enabled: Boolean(dynamicPricingEnabled) },
+    seatingMode: venueMode,
+    zones,
     seats,
   });
 
+  let eventMutated = false;
   if (!event.cities.includes(venue.city)) {
     event.cities.push(venue.city);
+    eventMutated = true;
+  }
+  const shouldTriggerReleaseAlerts = event.releaseStatus === 'coming_soon';
+  if (shouldTriggerReleaseAlerts) {
+    event.releaseStatus = 'now_showing';
+    eventMutated = true;
+  }
+  if (eventMutated) {
     await event.save();
+  }
+  if (shouldTriggerReleaseAlerts) {
+    await dispatchEventReleaseAlerts(event);
   }
 
   await invalidateEventsCache();
+
+  // Notify users who follow this cinema when a new showtime goes live
+  User.find({ favoriteVenues: venue._id, role: 'user', isActive: { $ne: false } })
+    .select('_id')
+    .lean()
+    .then((followers) => {
+      for (const follower of followers) {
+        createInAppNotification({
+          userId: follower._id,
+          type: 'booking',
+          title: `New Show at ${venue.name}!`,
+          message: `"${event.title}" (${show.format}) is now open for booking on ${new Date(
+            show.startTime
+          ).toLocaleDateString('en-IN')}.`,
+          link: `/events/${event._id}`,
+        });
+      }
+    })
+    .catch(() => {});
+
   return {
     _id: show._id,
     eventId: show.eventId,
@@ -767,7 +876,9 @@ export async function bulkScheduleShows({
       continue;
     }
 
-    const seats = generateSeatsFromLayout(venue.layoutConfig);
+    const venueMode = venue.seatingMode === 'general_admission' ? 'general_admission' : 'seated';
+    const seats = venueMode === 'seated' ? generateSeatsFromLayout(venue.layoutConfig) : [];
+    const zones = venueMode === 'general_admission' ? generateZonesFromLayout(venue.zones) : [];
     const created = await Show.create({
       eventId: event._id,
       venueId: venue._id,
@@ -776,6 +887,8 @@ export async function bulkScheduleShows({
       format: format || event.formats?.[0] || '2D',
       language: language || event.languages?.[0] || 'English',
       pricingConfig: { enabled: Boolean(dynamicPricingEnabled) },
+      seatingMode: venueMode,
+      zones,
       seats,
     });
 
@@ -796,9 +909,21 @@ export async function bulkScheduleShows({
   }
 
   if (createdShows.length > 0) {
+    let eventMutated = false;
     if (!event.cities.includes(venue.city)) {
       event.cities.push(venue.city);
+      eventMutated = true;
+    }
+    const shouldTriggerReleaseAlerts = event.releaseStatus === 'coming_soon';
+    if (shouldTriggerReleaseAlerts) {
+      event.releaseStatus = 'now_showing';
+      eventMutated = true;
+    }
+    if (eventMutated) {
       await event.save();
+    }
+    if (shouldTriggerReleaseAlerts) {
+      await dispatchEventReleaseAlerts(event);
     }
     await invalidateEventsCache();
   }

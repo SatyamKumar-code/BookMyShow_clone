@@ -53,6 +53,27 @@ const bookingSchema = new mongoose.Schema(
       type: [bookedSeatSchema],
       required: true,
     },
+    seatingMode: {
+      type: String,
+      enum: ['seated', 'general_admission'],
+      default: 'seated',
+    },
+    gaItems: {
+      type: [
+        {
+          zoneId: { type: String, required: true, uppercase: true },
+          name: { type: String, required: true },
+          quantity: { type: Number, required: true, min: 1 },
+          unitPrice: { type: Number, required: true },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
+    totalHeadcount: {
+      type: Number,
+      default: 0,
+    },
     subtotal: {
       type: Number,
       required: true,
@@ -105,6 +126,18 @@ const bookingSchema = new mongoose.Schema(
     giftCardAmountUsed: {
       type: Number,
       default: 0,
+    },
+    customerGstin: {
+      type: String,
+      default: '',
+      uppercase: true,
+      trim: true,
+    },
+    companyName: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 100,
     },
     paymentStatus: {
       type: String,
@@ -177,6 +210,41 @@ const bookingSchema = new mongoose.Schema(
     qrSignature: {
       type: String,
       default: '',
+    },
+    qrNonce: {
+      type: String,
+      default: '',
+    },
+    transferredFromUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    transferredToEmail: {
+      type: String,
+      default: '',
+    },
+    transferredAt: {
+      type: Date,
+      default: null,
+    },
+    resaleStatus: {
+      type: String,
+      enum: ['none', 'listed', 'sold'],
+      default: 'none',
+      index: true,
+    },
+    resaleListedAt: {
+      type: Date,
+      default: null,
+    },
+    resaleSoldAt: {
+      type: Date,
+      default: null,
+    },
+    resalePrice: {
+      type: Number,
+      default: 0,
     },
     reminderSent: {
       type: Boolean,

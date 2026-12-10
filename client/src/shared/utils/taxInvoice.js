@@ -49,5 +49,7 @@ export function buildGstInvoiceBreakdown(booking) {
     giftCardAmountUsed: Number(booking.giftCardAmountUsed) || 0,
     giftCardCode: booking.giftCardCode || '',
     passFeeSaved: Number(booking.passFeeSaved) || 0,
+    customerGstin: booking.customerGstin || '',
+    companyName: booking.companyName || '',
   };
 }

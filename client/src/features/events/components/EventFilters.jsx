@@ -1,16 +1,19 @@
 import { RotateCcw } from 'lucide-react';
-import { CATEGORIES, GENRES, LANGUAGES } from '../../../shared/utils/constants.js';
+import { CATEGORIES, FORMATS, GENRES, LANGUAGES } from '../../../shared/utils/constants.js';
 
 export function EventFilters({
   category,
   language,
+  format = 'All',
   genre,
   onCategoryChange,
   onLanguageChange,
+  onFormatChange,
   onGenreChange,
   onReset,
 }) {
-  const hasActiveFilter = category !== 'All' || language !== 'All' || genre !== 'All';
+  const hasActiveFilter =
+    category !== 'All' || language !== 'All' || format !== 'All' || genre !== 'All';
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
@@ -48,6 +51,20 @@ export function EventFilters({
             {LANGUAGES.map((lang) => (
               <option key={lang} value={lang}>
                 {lang}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={format}
+            onChange={(e) => onFormatChange?.(e.target.value)}
+            aria-label="Filter by format"
+            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-bms-text focus:border-bms-crimson focus:outline-none"
+          >
+            <option value="All">All Formats</option>
+            {FORMATS.map((fmt) => (
+              <option key={fmt} value={fmt}>
+                {fmt}
               </option>
             ))}
           </select>

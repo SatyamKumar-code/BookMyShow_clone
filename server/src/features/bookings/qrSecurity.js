@@ -2,23 +2,26 @@ import crypto from 'node:crypto';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 
-function buildSignatureCanonical({ bookingCode, seats = [], showTime }) {
+function buildSignatureCanonical({ bookingCode, seats = [], showTime, qrNonce = '' }) {
   const code = String(bookingCode || '').trim().toUpperCase();
   const sortedSeats = Array.isArray(seats)
     ? [...seats].map((s) => String(s).trim().toUpperCase()).sort().join(',')
     : '';
   const showEpoch = showTime ? new Date(showTime).getTime() : 0;
-  return `${code}|${sortedSeats}|${showEpoch}`;
+  const cleanNonce = String(qrNonce || '').trim();
+  return cleanNonce
+    ? `${code}|${sortedSeats}|${showEpoch}|${cleanNonce}`
+    : `${code}|${sortedSeats}|${showEpoch}`;
 }
 
 /**
  * Compute HMAC SHA-256 hex digest for a booking QR payload.
  */
-export function computeQrHmac({ bookingCode, seats = [], showTime }, secret = env.jwtSecret) {
+export function computeQrHmac({ bookingCode, seats = [], showTime, qrNonce = '' }, secret = env.jwtSecret) {
   if (!secret) {
     throw new Error('JWT_SECRET is required for QR HMAC signing');
   }
-  const canonical = buildSignatureCanonical({ bookingCode, seats, showTime });
+  const canonical = buildSignatureCanonical({ bookingCode, seats, showTime, qrNonce });
   return crypto.createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
@@ -31,6 +34,7 @@ export function signQrPayload(payload, secret = env.jwtSecret) {
       bookingCode: payload.bookingCode,
       seats: payload.seats,
       showTime: payload.showTime,
+      qrNonce: payload.qrNonce || '',
     },
     secret
   );
@@ -93,6 +97,7 @@ export function verifyAndParseQrInput(qrInput, secret = env.jwtSecret) {
         bookingCode,
         seats: parsed.seats,
         showTime: parsed.showTime,
+        qrNonce: parsed.qrNonce || '',
       },
       secret
     );

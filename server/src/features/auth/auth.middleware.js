@@ -32,6 +32,17 @@ export async function verifyJWT(req, _res, next) {
     if (user.isActive === false) {
       return next(new AppError('Your account has been deactivated by an administrator.', 403));
     }
+    if (
+      decoded.ver !== undefined &&
+      Number(decoded.ver) !== (Number(user.tokenVersion) || 0)
+    ) {
+      return next(
+        new AppError(
+          'Session invalidated (signed out across devices or password changed). Please sign in again.',
+          401
+        )
+      );
+    }
 
     req.user = user.toSafeObject();
     return next();

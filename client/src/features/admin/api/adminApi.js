@@ -87,6 +87,11 @@ export const adminApi = {
     return data.logs || [];
   },
 
+  async getSystemHealth() {
+    const { data } = await apiClient.get('/admin/system-health');
+    return data.health;
+  },
+
   async exportBookingsCsv(month) {
     const response = await apiClient.get('/admin/bookings/export', {
       params: month ? { month } : {},

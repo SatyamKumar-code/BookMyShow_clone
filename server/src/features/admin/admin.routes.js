@@ -11,6 +11,7 @@ import {
   getShowSeatsInspector,
   getStaffList,
   getStaffScans,
+  getSystemHealth,
   getVenues,
   patchAdminSnack,
   patchPromo,
@@ -54,6 +55,7 @@ router.get('/bookings', getBookings);
 router.get('/bookings/export', exportBookingsCsv);
 router.get('/audit-logs', getAuditLogs);
 router.post('/cache/purge', purgeCache);
+router.get('/system-health', getSystemHealth);
 
 router.get('/staff', getStaffList);
 router.post('/staff', postCreateStaff);

@@ -47,6 +47,10 @@ const venueSchema = new mongoose.Schema(
       trim: true,
       default: 'Audi 1',
     },
+    amenities: {
+      type: [String],
+      default: ['M-Ticket', 'Food Court'],
+    },
     layoutConfig: {
       rows: {
         type: Number,

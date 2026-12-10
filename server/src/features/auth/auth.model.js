@@ -112,6 +112,33 @@ const userSchema = new mongoose.Schema(
       enum: ['Silver', 'Gold', 'Platinum'],
       default: 'Silver',
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    twoFactorEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    loginOtpHash: {
+      type: String,
+      default: '',
+      select: false,
+    },
+    loginOtpExpiresAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    bmsPass: {
+      isActive: { type: Boolean, default: false },
+      planCode: { type: String, default: '' },
+      planName: { type: String, default: '' },
+      startedAt: { type: Date, default: null },
+      expiresAt: { type: Date, default: null },
+      convenienceWaiversRemaining: { type: Number, default: 0, min: 0 },
+      monthlyPerksUsed: { type: Number, default: 0, min: 0 },
+    },
   },
   {
     timestamps: true,
@@ -148,12 +175,12 @@ userSchema.methods.toSafeObject = function toSafeObject() {
 
   const assignedVenue = isPopulatedVenue
     ? {
-        id: this.assignedVenueId._id.toString(),
-        name: this.assignedVenueId.name,
-        city: this.assignedVenueId.city,
-        screenName: this.assignedVenueId.screenName,
-        address: this.assignedVenueId.address || '',
-      }
+      id: this.assignedVenueId._id.toString(),
+      name: this.assignedVenueId.name,
+      city: this.assignedVenueId.city,
+      screenName: this.assignedVenueId.screenName,
+      address: this.assignedVenueId.address || '',
+    }
     : null;
 
   return {
@@ -170,6 +197,16 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     referralCode: this.referralCode || null,
     loyaltyPoints: Number(this.loyaltyPoints) || 0,
     loyaltyTier: this.loyaltyTier || computeLoyaltyTier(this.loyaltyPoints),
+    twoFactorEnabled: Boolean(this.twoFactorEnabled),
+    bmsPass: this.bmsPass?.isActive
+      ? {
+          isActive: Boolean(this.bmsPass.isActive && this.bmsPass.expiresAt && new Date(this.bmsPass.expiresAt) > new Date()),
+          planCode: this.bmsPass.planCode || '',
+          planName: this.bmsPass.planName || '',
+          expiresAt: this.bmsPass.expiresAt,
+          convenienceWaiversRemaining: Number(this.bmsPass.convenienceWaiversRemaining) || 0,
+        }
+      : { isActive: false, planCode: '', planName: '', expiresAt: null, convenienceWaiversRemaining: 0 },
     createdAt: this.createdAt,
   };
 };

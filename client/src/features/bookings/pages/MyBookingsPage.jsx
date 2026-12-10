@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Award, Ban, Clock, Copy, Gift, Plus, QrCode, RefreshCw, Ticket, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Award, Ban, Clock, Copy, Gift, Plus, QrCode, RefreshCw, Ticket, Wallet } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { bookingsApi } from '../api/bookingsApi.js';
 import { CancelBookingModal } from '../components/CancelBookingModal.jsx';
+import { GiftCardsPanel } from '../components/GiftCardsPanel.jsx';
+import { RescheduleModal } from '../components/RescheduleModal.jsx';
+import { SuperstarPassPanel } from '../components/SuperstarPassPanel.jsx';
 
 export function MyBookingsPage() {
   const queryClient = useQueryClient();
@@ -14,6 +17,7 @@ export function MyBookingsPage() {
 
   const [activeTab, setActiveTab] = useState('upcoming');
   const [selectedForCancel, setSelectedForCancel] = useState(null);
+  const [selectedForReschedule, setSelectedForReschedule] = useState(null);
   const [showWalletLedger, setShowWalletLedger] = useState(false);
   const [showTopUpBox, setShowTopUpBox] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('500');
@@ -51,6 +55,21 @@ export function MyBookingsPage() {
         `Booking cancelled! ${formatCurrency(res.refundSummary.refundAmount)} refunded to ${res.refundSummary.refundedTo}.`,
         'success'
       );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const rescheduleMutation = useMutation({
+    mutationFn: bookingsApi.rescheduleBooking,
+    onSuccess: (res) => {
+      setSelectedForReschedule(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'wallet'] });
+      const msg =
+        res.fareSummary?.walletCreditAmount > 0
+          ? `Rescheduled! ${formatCurrency(res.fareSummary.walletCreditAmount)} credited to BMS Wallet.`
+          : 'Showtime & seats rescheduled! Updated QR ticket ready.';
+      showToast(msg, 'success');
     },
     onError: (err) => showToast(err.message, 'error'),
   });
@@ -274,6 +293,8 @@ export function MyBookingsPage() {
             { id: 'upcoming', label: `Upcoming Shows (${grouped.upcoming.length})` },
             { id: 'past', label: `Past Show History (${grouped.past.length})` },
             { id: 'cancelled', label: `Cancelled & Refunded (${grouped.cancelled.length})` },
+            { id: 'gift-cards', label: 'Gift Cards' },
+            { id: 'superstar-pass', label: 'Superstar Pass' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -291,15 +312,21 @@ export function MyBookingsPage() {
         </div>
       </div>
 
-      {isLoading && <p className="text-sm text-bms-muted">Loading your bookings...</p>}
+      {activeTab === 'gift-cards' ? (
+        <GiftCardsPanel />
+      ) : activeTab === 'superstar-pass' ? (
+        <SuperstarPassPanel />
+      ) : (
+        <>
+          {isLoading && <p className="text-sm text-bms-muted">Loading your bookings...</p>}
 
-      {isError && (
-        <div className="rounded-lg border border-bms-crimson/30 bg-white p-4 text-sm text-bms-crimson">
-          {error.message}
-        </div>
-      )}
+          {isError && (
+            <div className="rounded-lg border border-bms-crimson/30 bg-white p-4 text-sm text-bms-crimson">
+              {error.message}
+            </div>
+          )}
 
-      {!isLoading && !isError && currentList.length === 0 && (
+          {!isLoading && !isError && currentList.length === 0 && (
         <div className="rounded-xl border border-gray-200 bg-white p-12 text-center shadow-sm">
           <Ticket className="mx-auto h-10 w-10 text-gray-300" />
           <h2 className="mt-3 text-base font-bold text-bms-text">
@@ -410,6 +437,16 @@ export function MyBookingsPage() {
                     {isCancelled ? 'View Refund Receipt' : 'View QR Ticket'}
                   </Link>
 
+                  {booking.canReschedule && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedForReschedule(booking)}
+                      className="inline-flex items-center gap-1 rounded-md border border-bms-slate px-3 py-1.5 text-xs font-semibold text-bms-slate hover:bg-gray-100"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" /> Reschedule
+                    </button>
+                  )}
+
                   {booking.canCancel && (
                     <button
                       type="button"
@@ -425,6 +462,8 @@ export function MyBookingsPage() {
           );
         })}
       </div>
+        </>
+      )}
 
       {selectedForCancel && (
         <CancelBookingModal
@@ -432,6 +471,15 @@ export function MyBookingsPage() {
           onClose={() => setSelectedForCancel(null)}
           onConfirm={cancelMutation.mutate}
           isSubmitting={cancelMutation.isPending}
+        />
+      )}
+
+      {selectedForReschedule && (
+        <RescheduleModal
+          booking={selectedForReschedule}
+          onClose={() => setSelectedForReschedule(null)}
+          onConfirm={rescheduleMutation.mutate}
+          isSubmitting={rescheduleMutation.isPending}
         />
       )}
     </div>

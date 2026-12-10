@@ -37,6 +37,16 @@ const MyBookingsPage = lazy(() =>
     default: m.MyBookingsPage,
   }))
 );
+const SplitPayPage = lazy(() =>
+  import('./features/bookings/pages/SplitPayPage.jsx').then((m) => ({
+    default: m.SplitPayPage,
+  }))
+);
+const FriendPassPage = lazy(() =>
+  import('./features/bookings/pages/FriendPassPage.jsx').then((m) => ({
+    default: m.FriendPassPage,
+  }))
+);
 const StaffDashboardPage = lazy(() =>
   import('./features/staff/pages/StaffDashboardPage.jsx').then((m) => ({
     default: m.StaffDashboardPage,
@@ -117,6 +127,24 @@ export default function App() {
                   <ProtectedRoute allowedRoles={['user', 'admin']}>
                     <TicketPage />
                   </ProtectedRoute>
+                }
+              />
+
+              {/* Group Split-Pay & Individual Friend Seat Pass Share Routes */}
+              <Route
+                path="/split/:splitCode"
+                element={
+                  <CustomerRoute>
+                    <SplitPayPage />
+                  </CustomerRoute>
+                }
+              />
+              <Route
+                path="/friend-pass/:bookingCode/:seatId"
+                element={
+                  <CustomerRoute>
+                    <FriendPassPage />
+                  </CustomerRoute>
                 }
               />
 

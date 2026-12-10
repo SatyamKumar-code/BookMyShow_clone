@@ -1,6 +1,25 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { CITIES, FORMATS, GENRES, LANGUAGES } from '../../../shared/utils/constants.js';
+import { CENSOR_RATINGS, CITIES, FORMATS, GENRES, LANGUAGES } from '../../../shared/utils/constants.js';
+
+function formatCastInput(castCrew) {
+  if (!Array.isArray(castCrew) || castCrew.length === 0) return '';
+  return castCrew.map((item) => (item.role ? `${item.name} (${item.role})` : item.name)).join(', ');
+}
+
+function parseCastInput(text) {
+  return String(text || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const match = entry.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+      if (match) {
+        return { name: match[1].trim(), role: match[2].trim() };
+      }
+      return { name: entry, role: 'Cast' };
+    });
+}
 
 export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmitting }) {
   const [title, setTitle] = useState('');
@@ -8,6 +27,8 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
   const [category, setCategory] = useState('Movie');
   const [durationMinutes, setDurationMinutes] = useState(140);
   const [rating, setRating] = useState(8.8);
+  const [censorRating, setCensorRating] = useState('UA');
+  const [castCrewInput, setCastCrewInput] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
   const [trailerUrl, setTrailerUrl] = useState('');
@@ -25,6 +46,8 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
       setCategory(initialEvent.category || 'Movie');
       setDurationMinutes(initialEvent.durationMinutes || 120);
       setRating(initialEvent.rating || 8.5);
+      setCensorRating(initialEvent.censorRating || 'UA');
+      setCastCrewInput(formatCastInput(initialEvent.castCrew));
       setPosterUrl(initialEvent.posterUrl || '');
       setBannerUrl(initialEvent.bannerUrl || '');
       setTrailerUrl(initialEvent.trailerUrl || '');
@@ -39,6 +62,8 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
       setCategory('Movie');
       setDurationMinutes(140);
       setRating(8.8);
+      setCensorRating('UA');
+      setCastCrewInput('');
       setPosterUrl(
         'https://images.unsplash.com/photo-1536440136628-849c177e76a1?auto=format&fit=crop&w=600&h=900&q=80'
       );
@@ -69,6 +94,8 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
         category,
         durationMinutes: Number(durationMinutes),
         rating: Number(rating),
+        censorRating,
+        castCrew: parseCastInput(castCrewInput),
         posterUrl: posterUrl.trim(),
         bannerUrl: bannerUrl.trim() || posterUrl.trim(),
         trailerUrl: trailerUrl.trim(),
@@ -197,6 +224,34 @@ export function EventFormModal({ isOpen, onClose, onSave, initialEvent, isSubmit
                 value={trailerUrl}
                 onChange={(e) => setTrailerUrl(e.target.value)}
                 placeholder="https://www.youtube.com/watch?v=..."
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">Censor Certificate</label>
+              <select
+                value={censorRating}
+                onChange={(e) => setCensorRating(e.target.value)}
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              >
+                {CENSOR_RATINGS.map((cert) => (
+                  <option key={cert} value={cert}>
+                    {cert}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-bms-muted">
+                Cast &amp; Crew (comma-separated, e.g. Allu Arjun (Lead), Sukumar (Director))
+              </label>
+              <input
+                type="text"
+                value={castCrewInput}
+                onChange={(e) => setCastCrewInput(e.target.value)}
+                placeholder="Actor Name (Lead), Director Name (Director)"
                 className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
               />
             </div>

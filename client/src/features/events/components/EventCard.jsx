@@ -46,6 +46,9 @@ export function EventCard({ event }) {
         {event.title}
       </h3>
       <p className="mt-0.5 line-clamp-1 text-xs text-bms-muted">
+        <span className="mr-1.5 inline-block rounded border border-gray-300 px-1 py-0 text-[10px] font-bold text-bms-text">
+          {event.censorRating || 'UA'}
+        </span>
         {event.genres?.length ? event.genres.join(' / ') : event.category}
       </p>
       <p className="mt-0.5 line-clamp-1 text-[11px] text-gray-400">

@@ -8,7 +8,17 @@ export const authApi = {
 
   async login(payload) {
     const { data } = await apiClient.post('/auth/login', payload);
+    return data;
+  },
+
+  async verifyLogin2fa({ email, otp }) {
+    const { data } = await apiClient.post('/auth/login/verify-2fa', { email, otp });
     return data.user;
+  },
+
+  async toggleTwoFactor({ enabled }) {
+    const { data } = await apiClient.post('/auth/2fa/toggle', { enabled });
+    return data;
   },
 
   async logout() {
@@ -43,6 +53,19 @@ export const authApi = {
       otp,
       newPassword,
     });
+    return data;
+  },
+
+  async changePassword({ currentPassword, newPassword }) {
+    const { data } = await apiClient.post('/auth/change-password', {
+      currentPassword,
+      newPassword,
+    });
+    return data;
+  },
+
+  async logoutAllDevices() {
+    const { data } = await apiClient.post('/auth/logout-all');
     return data;
   },
 };

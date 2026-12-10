@@ -80,11 +80,29 @@ const bookingSchema = new mongoose.Schema(
       required: true,
       default: 0,
     },
+    passFeeWaived: {
+      type: Boolean,
+      default: false,
+    },
+    passFeeSaved: {
+      type: Number,
+      default: 0,
+    },
     totalAmount: {
       type: Number,
       required: true,
     },
     walletAmountUsed: {
+      type: Number,
+      default: 0,
+    },
+    giftCardCode: {
+      type: String,
+      default: '',
+      uppercase: true,
+      trim: true,
+    },
+    giftCardAmountUsed: {
       type: Number,
       default: 0,
     },
@@ -108,7 +126,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['upi', 'card', 'netbanking', 'wallet', 'razorpay'],
+      enum: ['upi', 'card', 'netbanking', 'wallet', 'razorpay', 'gift_card'],
       default: 'upi',
     },
     paymentMethodLabel: {
@@ -160,6 +178,11 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    reminderSent: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     scannedAt: {
       type: Date,
       default: null,
@@ -177,6 +200,21 @@ const bookingSchema = new mongoose.Schema(
     scannedVenueName: {
       type: String,
       default: '',
+    },
+    rescheduledCount: {
+      type: Number,
+      default: 0,
+    },
+    rescheduledFrom: {
+      type: {
+        showId: mongoose.Schema.Types.ObjectId,
+        showStartTime: Date,
+        venueName: String,
+        seats: [String],
+        totalAmount: Number,
+        rescheduledAt: Date,
+      },
+      default: null,
     },
   },
   {

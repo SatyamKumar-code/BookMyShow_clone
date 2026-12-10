@@ -175,3 +175,106 @@ export async function sendPasswordResetOtpEmail({ toEmail, userName, otpCode }) 
     `Password Reset OTP`
   );
 }
+
+export async function sendShowReminderEmail({ toEmail, userName, booking }) {
+  if (!toEmail) return { sent: false };
+  const seatsText = (booking.seats || []).map((s) => s.seatId).join(', ');
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `Reminder: ${booking.eventId?.title || 'Your Show'} starts soon!`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">Show Starting Within 2 Hours</h3>
+          <p>Hi <strong>${userName || 'Movie Lover'}</strong>,</p>
+          <p>Friendly reminder for <strong>${booking.eventId?.title || 'your show'}</strong> at <strong>${
+        booking.venueId?.name || 'Venue'
+      }</strong> (${booking.venueId?.screenName || ''}).</p>
+          <p><strong>Booking ID:</strong> ${booking.bookingCode}<br/>
+          <strong>Seats:</strong> ${seatsText}<br/>
+          <strong>Showtime:</strong> ${new Date(booking.showId?.startTime).toLocaleString('en-IN')}</p>
+          <p style="font-size: 12px; color: #666;">Gate scanning opens 30 minutes before showtime. Keep your M-Ticket QR ready!</p>
+        </div>
+      `,
+    },
+    `2h Reminder ${booking.bookingCode}`
+  );
+}
+
+export async function sendGiftCardEmail({
+  toEmail,
+  recipientName,
+  senderName,
+  giftCard,
+  plainPin,
+}) {
+  if (!toEmail) return { sent: false };
+
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: `You received a ₹${giftCard.initialAmount} BookMyShow E-Gift Card!`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">BookMyShow E-Gift Card</h3>
+          <p>Hi <strong>${recipientName || 'Movie Lover'}</strong>,</p>
+          <p><strong>${senderName || 'A friend'}</strong> sent you a BookMyShow Gift Card worth <strong>₹${giftCard.initialAmount}</strong>!</p>
+          ${giftCard.message ? `<blockquote style="margin: 12px 0; padding: 10px; background: #f9fafb; border-left: 3px solid #F84464;">"${giftCard.message}"</blockquote>` : ''}
+          <div style="margin: 16px 0; padding: 14px; background: #1F2533; color: #fff; border-radius: 8px;">
+            <p style="margin: 0; font-size: 12px; color: #d1d5db;">GIFT CARD CODE</p>
+            <p style="margin: 4px 0 10px; font-size: 18px; font-weight: bold; letter-spacing: 1px;">${giftCard.code}</p>
+            <p style="margin: 0; font-size: 12px; color: #d1d5db;">4-DIGIT PIN: <strong style="color: #fff;">${plainPin}</strong></p>
+          </div>
+          <p style="font-size: 12px; color: #666;">Valid until ${new Date(giftCard.expiresAt).toLocaleDateString('en-IN')}. Partial balances stay saved for your next booking.</p>
+        </div>
+      `,
+    },
+    `Gift Card ${giftCard.code}`
+  );
+}
+
+export async function sendLogin2faOtpEmail({ toEmail, userName, otpCode }) {
+  if (!toEmail) return { sent: false };
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: 'Your BookMyShow Login Verification Code (2FA)',
+      html: `
+        <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #F84464;">2-Step Login Verification</h3>
+          <p>Hi <strong>${userName || 'User'}</strong>,</p>
+          <p>Enter this 6-digit code to finish signing in to your BookMyShow account (valid for 10 minutes):</p>
+          <div style="margin: 16px 0; padding: 12px; background: #1F2533; color: #fff; text-align: center; font-size: 24px; letter-spacing: 6px; font-weight: bold; border-radius: 8px;">
+            ${otpCode}
+          </div>
+          <p style="font-size: 12px; color: #666;">If you did not attempt to sign in, please change your password right away.</p>
+        </div>
+      `,
+    },
+    `Login 2FA OTP`
+  );
+}
+
+export async function sendLoginAlertEmail({ toEmail, userName, ipAddress = '', userAgent = '' }) {
+  if (!toEmail) return { sent: false };
+  return sendMailSafe(
+    {
+      to: toEmail,
+      subject: 'Security Alert: New Sign-In to Your BookMyShow Account',
+      html: `
+        <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; color: #333;">
+          <h3 style="margin-top: 0; color: #1F2533;">New Account Sign-In</h3>
+          <p>Hi <strong>${userName || 'User'}</strong>,</p>
+          <p>Your account was just signed in on <strong>${new Date().toLocaleString('en-IN')}</strong>.</p>
+          <p style="font-size: 12px; color: #555;">
+            <strong>IP:</strong> ${ipAddress || 'Unknown'}<br/>
+            <strong>Device:</strong> ${String(userAgent || 'Browser').slice(0, 120)}
+          </p>
+          <p style="font-size: 12px; color: #666;">If this wasn't you, open Account Security and use "Sign Out of All Devices".</p>
+        </div>
+      `,
+    },
+    `Login Security Alert`
+  );
+}

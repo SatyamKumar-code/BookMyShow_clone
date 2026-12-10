@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, CheckCircle2, Clock, LayoutDashboard, MapPin, Printer, Share2, Ticket } from 'lucide-react';
+import { ArrowRightLeft, Ban, CalendarPlus, CheckCircle2, Clock, FileText, LayoutDashboard, MapPin, Printer, Share2, Ticket, X } from 'lucide-react';
 import { queryKeys } from '../../../app/queryKeys.js';
 import { useToast } from '../../../shared/components/Toast.jsx';
+import { buildTicketIcsContent } from '../../../shared/utils/calendarPass.js';
+import { buildGstInvoiceBreakdown } from '../../../shared/utils/taxInvoice.js';
 import { formatCurrency, formatShortDate, formatShowTime } from '../../../shared/utils/formatters.js';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { bookingsApi } from '../api/bookingsApi.js';
 import { CancelBookingModal } from '../components/CancelBookingModal.jsx';
+import { RescheduleModal } from '../components/RescheduleModal.jsx';
 
 export function TicketPage() {
   const { bookingCode } = useParams();
@@ -15,6 +18,8 @@ export function TicketPage() {
   const { isAdmin } = useAuth();
   const { showToast } = useToast();
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   const { data: booking, isLoading, isError, error } = useQuery({
     queryKey: queryKeys.bookingDetail(bookingCode),
@@ -33,6 +38,22 @@ export function TicketPage() {
         `Ticket cancelled. ${formatCurrency(res.refundSummary.refundAmount)} refunded to ${res.refundSummary.refundedTo}.`,
         'success'
       );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
+  const rescheduleMutation = useMutation({
+    mutationFn: bookingsApi.rescheduleBooking,
+    onSuccess: (res) => {
+      setRescheduleOpen(false);
+      queryClient.setQueryData(queryKeys.bookingDetail(bookingCode), res.booking);
+      queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'wallet'] });
+      const msg =
+        res.fareSummary?.walletCreditAmount > 0
+          ? `Showtime swapped! ${formatCurrency(res.fareSummary.walletCreditAmount)} added to BMS Wallet.`
+          : 'Showtime swapped! QR ticket updated.';
+      showToast(msg, 'success');
     },
     onError: (err) => showToast(err.message, 'error'),
   });
@@ -131,9 +152,8 @@ export function TicketPage() {
           />
           <div className="flex-1">
             <span
-              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                isCancelled ? 'bg-gray-500' : 'bg-bms-crimson'
-              }`}
+              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${isCancelled ? 'bg-gray-500' : 'bg-bms-crimson'
+                }`}
             >
               {isCancelled ? 'Cancelled' : 'M-Ticket'}
             </span>
@@ -243,6 +263,34 @@ export function TicketPage() {
                       ? 'This showtime has already concluded.'
                       : 'Show this QR code at the venue entrance (opens 30 mins before showtime).'}
             </p>
+
+            {!isAdmin && booking.friendPasses?.length > 1 && (
+              <div className="mt-4 w-full rounded-lg border border-gray-200 bg-gray-50 p-3 text-left">
+                <p className="text-[11px] font-bold uppercase text-bms-muted">
+                  Share Individual Friend Seat Passes
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {booking.friendPasses.map((fp) => (
+                    <button
+                      key={fp.seatId}
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}${fp.path}`;
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          showToast(`Copied Friend Pass link for Seat ${fp.seatId}!`, 'success');
+                        } catch {
+                          showToast('Copy failed — copy pass link manually', 'info');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-bms-slate/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-bms-slate hover:bg-bms-slate hover:text-white"
+                    >
+                      <Share2 className="h-3 w-3" /> Seat {fp.seatId}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -259,12 +307,49 @@ export function TicketPage() {
             </button>
             <button
               type="button"
+              onClick={() => setInvoiceOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+            >
+              <FileText className="h-3.5 w-3.5 text-bms-slate" /> GST Invoice
+            </button>
+            <button
+              type="button"
               onClick={handleSharePass}
               className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
             >
               <Share2 className="h-3.5 w-3.5 text-bms-crimson" /> Share Pass
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                const ics = buildTicketIcsContent(booking);
+                if (!ics) return;
+                const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.setAttribute('download', `${booking.bookingCode}.ics`);
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+                showToast('Calendar invite (.ics) downloaded!', 'success');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-bms-text hover:bg-gray-50"
+            >
+              <CalendarPlus className="h-3.5 w-3.5 text-bms-green" /> Calendar (.ics)
+            </button>
           </>
+        )}
+
+        {!isAdmin && booking.canReschedule && (
+          <button
+            type="button"
+            onClick={() => setRescheduleOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-bms-slate bg-white px-4 py-2 text-xs font-semibold text-bms-slate hover:bg-gray-50"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" /> Reschedule
+          </button>
         )}
 
         {!isAdmin && booking.canCancel && (
@@ -302,6 +387,144 @@ export function TicketPage() {
           isSubmitting={cancelMutation.isPending}
         />
       )}
+
+      {!isAdmin && rescheduleOpen && (
+        <RescheduleModal
+          booking={booking}
+          onClose={() => setRescheduleOpen(false)}
+          onConfirm={rescheduleMutation.mutate}
+          isSubmitting={rescheduleMutation.isPending}
+        />
+      )}
+
+      {invoiceOpen && (
+        <GstInvoiceModal booking={booking} onClose={() => setInvoiceOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+function GstInvoiceModal({ booking, onClose }) {
+  const invoice = buildGstInvoiceBreakdown(booking);
+  if (!invoice) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 text-xs text-bms-text shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between border-b border-gray-200 pb-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-bms-crimson">
+              Tax Invoice · SAC {invoice.sacCode}
+            </p>
+            <h2 className="mt-0.5 text-base font-bold">{invoice.invoiceNumber}</h2>
+            <p className="text-[11px] text-bms-muted">
+              Issued {formatShortDate(invoice.issuedAt)} · Booking {booking.bookingCode}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-1 text-bms-muted hover:bg-gray-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3.5">
+          <p className="font-bold">{booking.eventId?.title}</p>
+          <p className="text-bms-muted">
+            {booking.venueId?.name} ({booking.venueId?.screenName}) · {booking.venueId?.city}
+          </p>
+          <p className="text-bms-muted">
+            Seats: <strong>{booking.seats?.map((s) => s.seatId).join(', ')}</strong> · Showtime:{' '}
+            {formatShortDate(booking.showId?.startTime)} {formatShowTime(booking.showId?.startTime)}
+          </p>
+        </div>
+
+        <div className="mt-4 divide-y divide-gray-100 rounded-lg border border-gray-200">
+          <div className="flex justify-between px-3.5 py-2">
+            <span>Ticket Face Value (Net of Promo)</span>
+            <span className="font-semibold">{formatCurrency(invoice.ticketNetSubtotal)}</span>
+          </div>
+          <div className="px-3.5 py-2">
+            <div className="flex justify-between">
+              <span>Convenience Fee Base Value</span>
+              <span className="font-semibold">{formatCurrency(invoice.feeBase)}</span>
+            </div>
+            <div className="mt-0.5 flex justify-between text-[11px] text-bms-muted">
+              <span>CGST (9%) + SGST (9%) on Convenience Fee</span>
+              <span>
+                {formatCurrency(invoice.feeCgst)} + {formatCurrency(invoice.feeSgst)}
+              </span>
+            </div>
+          </div>
+          {invoice.snacksGross > 0 && (
+            <div className="px-3.5 py-2">
+              <div className="flex justify-between">
+                <span>Food &amp; Beverages Base Value</span>
+                <span className="font-semibold">{formatCurrency(invoice.snacksBase)}</span>
+              </div>
+              <div className="mt-0.5 flex justify-between text-[11px] text-bms-muted">
+                <span>CGST (2.5%) + SGST (2.5%) on F&amp;B</span>
+                <span>
+                  {formatCurrency(invoice.snacksCgst)} + {formatCurrency(invoice.snacksSgst)}
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="flex justify-between bg-gray-50 px-3.5 py-2 font-semibold">
+            <span>Total GST Collected (CGST + SGST)</span>
+            <span>{formatCurrency(invoice.totalTax)}</span>
+          </div>
+          <div className="flex justify-between bg-bms-slate/5 px-3.5 py-2.5 text-sm font-bold">
+            <span>Invoice Total</span>
+            <span className="text-bms-crimson">{formatCurrency(invoice.grandTotal)}</span>
+          </div>
+        </div>
+
+        <div className="mt-3 space-y-1 text-[11px] text-bms-muted">
+          {invoice.passFeeSaved > 0 && (
+            <p className="font-semibold text-bms-green">
+              Superstar Pass Convenience Fee Waived: {formatCurrency(invoice.passFeeSaved)}
+            </p>
+          )}
+          {invoice.giftCardAmountUsed > 0 && (
+            <p>
+              Gift Card ({invoice.giftCardCode}): -{formatCurrency(invoice.giftCardAmountUsed)}
+            </p>
+          )}
+          {invoice.walletAmountUsed > 0 && (
+            <p>BMS Wallet Used: -{formatCurrency(invoice.walletAmountUsed)}</p>
+          )}
+          <p>
+            Payment Rail: <strong>{booking.paymentMethodLabel || 'Online'}</strong> · Ref:{' '}
+            <span className="font-mono">{booking.razorpayPaymentId || 'N/A'}</span>
+          </p>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md border border-gray-300 px-4 py-2 font-semibold hover:bg-gray-50"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-md bg-bms-crimson px-4 py-2 font-bold text-white hover:bg-bms-crimson-hover"
+          >
+            <Printer className="h-3.5 w-3.5" /> Print / Save PDF
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

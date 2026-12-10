@@ -44,6 +44,21 @@ const eventSchema = new mongoose.Schema(
       default: 120,
       min: [15, 'Duration must be at least 15 minutes'],
     },
+    censorRating: {
+      type: String,
+      enum: ['U', 'UA', 'UA 13+', 'UA 16+', 'A', 'S'],
+      default: 'UA',
+    },
+    castCrew: {
+      type: [
+        {
+          name: { type: String, required: true, trim: true, maxlength: 80 },
+          role: { type: String, trim: true, default: 'Cast', maxlength: 60 },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
     releaseDate: {
       type: Date,
       default: Date.now,

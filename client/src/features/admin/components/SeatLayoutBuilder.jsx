@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { CITIES } from '../../../shared/utils/constants.js';
+import { CITIES, VENUE_AMENITIES } from '../../../shared/utils/constants.js';
 import { formatCurrency } from '../../../shared/utils/formatters.js';
 
 const DEFAULT_TIERS = [
@@ -17,6 +17,7 @@ export function SeatLayoutBuilder({ onCreateVenue, isSubmitting }) {
   const [rows, setRows] = useState(8);
   const [cols, setCols] = useState(12);
   const [aisles, setAisles] = useState([6]);
+  const [amenities, setAmenities] = useState(['M-Ticket', 'Food Court']);
   const [tiers, setTiers] = useState(DEFAULT_TIERS);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -44,6 +45,12 @@ export function SeatLayoutBuilder({ onCreateVenue, isSubmitting }) {
       prev.includes(colNumber)
         ? prev.filter((c) => c !== colNumber)
         : [...prev, colNumber].sort((a, b) => a - b)
+    );
+  }
+
+  function toggleAmenity(amenity) {
+    setAmenities((prev) =>
+      prev.includes(amenity) ? prev.filter((a) => a !== amenity) : [...prev, amenity]
     );
   }
 
@@ -86,6 +93,7 @@ export function SeatLayoutBuilder({ onCreateVenue, isSubmitting }) {
         city,
         address: address.trim(),
         screenName: screenName.trim() || 'Audi 1',
+        amenities,
         layoutConfig: {
           rows: Number(rows),
           cols: Number(cols),
@@ -215,6 +223,32 @@ export function SeatLayoutBuilder({ onCreateVenue, isSubmitting }) {
                   }`}
                 >
                   {col}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Venue Amenities */}
+        <div>
+          <label className="block text-xs font-medium text-bms-muted">
+            Venue Amenities &amp; Accessibility
+          </label>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {VENUE_AMENITIES.map((amenity) => {
+              const active = amenities.includes(amenity);
+              return (
+                <button
+                  key={amenity}
+                  type="button"
+                  onClick={() => toggleAmenity(amenity)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'border-bms-slate bg-bms-slate text-white'
+                      : 'border-gray-300 text-bms-muted hover:border-gray-400'
+                  }`}
+                >
+                  {amenity}
                 </button>
               );
             })}

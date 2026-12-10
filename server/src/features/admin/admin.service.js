@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
+import { getMongoStatus } from '../../config/db.js';
 import { env } from '../../config/env.js';
+import { getMetricsSnapshot } from '../../config/metrics.js';
 import { getRedisStatus, redisClient } from '../../config/redis.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { sendCancellationRefundEmail } from '../../services/email.service.js';
@@ -69,6 +72,8 @@ export async function createEvent(payload) {
     languages,
     formats,
     durationMinutes,
+    censorRating,
+    castCrew,
     releaseDate,
     rating,
     votesCount,
@@ -92,6 +97,15 @@ export async function createEvent(payload) {
     languages: Array.isArray(languages) && languages.length ? languages : ['English'],
     formats: Array.isArray(formats) && formats.length ? formats : ['2D'],
     durationMinutes: Number(durationMinutes) || 120,
+    censorRating: censorRating || 'UA',
+    castCrew: Array.isArray(castCrew)
+      ? castCrew
+          .filter((item) => item?.name && String(item.name).trim())
+          .map((item) => ({
+            name: String(item.name).trim(),
+            role: String(item.role || 'Cast').trim(),
+          }))
+      : [],
     releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
     rating: rating !== undefined ? Number(rating) : 8.5,
     votesCount: votesCount !== undefined ? Number(votesCount) : 1000,
@@ -116,6 +130,8 @@ export async function updateEvent(eventId, payload) {
     'languages',
     'formats',
     'durationMinutes',
+    'censorRating',
+    'castCrew',
     'releaseDate',
     'rating',
     'votesCount',
@@ -167,7 +183,7 @@ export async function listVenues() {
 }
 
 export async function createVenue(payload) {
-  const { name, city, address, screenName, layoutConfig } = payload;
+  const { name, city, address, screenName, amenities, layoutConfig } = payload;
 
   if (!name || !city) {
     throw new AppError('Venue name and city are required', 400);
@@ -182,6 +198,8 @@ export async function createVenue(payload) {
     city,
     address: address || '',
     screenName: screenName || 'Audi 1',
+    amenities:
+      Array.isArray(amenities) && amenities.length > 0 ? amenities : ['M-Ticket', 'Food Court'],
     layoutConfig: {
       rows: Number(layoutConfig.rows) || 8,
       cols: Number(layoutConfig.cols) || 12,
@@ -1559,4 +1577,63 @@ export async function updateSnackItem(snackId, payload) {
     throw new AppError('Snack item not found', 404);
   }
   return snack;
+}
+
+/**
+ * Measure live MongoDB/Redis ping latency, Socket.io rooms/clients, and job metrics
+ * for the Admin System Health dashboard.
+ */
+export async function getAdminSystemHealth({ io } = {}) {
+  const mongoStatus = getMongoStatus();
+  let mongoLatencyMs = null;
+  if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+    const start = Date.now();
+    try {
+      await mongoose.connection.db.admin().ping();
+      mongoLatencyMs = Date.now() - start;
+    } catch {
+      mongoLatencyMs = null;
+    }
+  }
+
+  const redisStatus = getRedisStatus();
+  let redisLatencyMs = null;
+  if (redisStatus === 'ready') {
+    const start = Date.now();
+    try {
+      await redisClient.ping();
+      redisLatencyMs = Date.now() - start;
+    } catch {
+      redisLatencyMs = null;
+    }
+  }
+
+  let activeShowRooms = 0;
+  const roomsMap = io?.sockets?.adapter?.rooms;
+  if (roomsMap && typeof roomsMap.keys === 'function') {
+    for (const roomName of roomsMap.keys()) {
+      if (String(roomName).startsWith('show:')) {
+        activeShowRooms += 1;
+      }
+    }
+  }
+
+  const metrics = getMetricsSnapshot();
+
+  return {
+    instanceId: env.instanceId,
+    environment: env.nodeEnv,
+    uptimeSeconds: metrics.uptimeSeconds,
+    memoryRssMb: metrics.memoryRssMb,
+    databases: {
+      mongo: { status: mongoStatus, latencyMs: mongoLatencyMs },
+      redis: { status: redisStatus, latencyMs: redisLatencyMs },
+    },
+    cache: metrics.cache,
+    realtime: {
+      connectedClients: io?.engine?.clientsCount ?? 0,
+      activeShowRooms,
+    },
+    jobs: metrics.jobs,
+  };
 }

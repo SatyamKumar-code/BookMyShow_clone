@@ -13,6 +13,7 @@ import {
 import { createApp } from './app.js';
 import { registerBookingSocketHandlers } from './features/bookings/bookings.socket.js';
 import { startLockCleanupJob } from './jobs/lockCleanup.js';
+import { startReminderJob } from './jobs/reminderJob.js';
 
 async function bootstrap() {
   const app = createApp();
@@ -51,6 +52,7 @@ async function bootstrap() {
   app.set('io', io);
   registerBookingSocketHandlers(io);
   const cleanupTimer = startLockCleanupJob(io);
+  const stopReminderJob = startReminderJob();
 
   io.on('connection', (socket) => {
     console.log(`[Socket.io:${env.instanceId}] Client connected: ${socket.id}`);
@@ -69,6 +71,7 @@ async function bootstrap() {
   const shutdown = async (signal) => {
     console.log(`[Server:${env.instanceId}] ${signal} received, shutting down gracefully...`);
     clearInterval(cleanupTimer);
+    stopReminderJob();
     io.close();
     httpServer.close(async () => {
       await disconnectRedis();

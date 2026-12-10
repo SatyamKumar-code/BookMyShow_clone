@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, LayoutDashboard, LogOut, QrCode, Ticket } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, LogOut, QrCode, ShieldCheck, Ticket } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { SecurityModal } from './SecurityModal.jsx';
 
 export function ProfileMenu() {
   const { user, isAdmin, isStaff, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -93,6 +95,17 @@ export function ProfileMenu() {
               type="button"
               onClick={() => {
                 setOpen(false);
+                setSecurityOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm text-bms-text hover:bg-gray-50"
+            >
+              <ShieldCheck className="h-4 w-4 text-bms-crimson" />
+              Security &amp; Sessions
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
                 logout();
               }}
               className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm text-bms-muted hover:bg-gray-50 hover:text-bms-text"
@@ -103,6 +116,8 @@ export function ProfileMenu() {
           </div>
         </div>
       )}
+
+      <SecurityModal isOpen={securityOpen} onClose={() => setSecurityOpen(false)} />
     </div>
   );
 }

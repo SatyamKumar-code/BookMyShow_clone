@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { recordJobRun } from '../config/metrics.js';
 import { Show } from '../features/events/show.model.js';
 import { emitSeatUnlocked } from '../features/bookings/bookings.socket.js';
 import { syncMissedBookingsForExpiredHalftime } from '../features/bookings/entryWindow.js';
@@ -51,18 +52,26 @@ export async function releaseExpiredSeatLocks(io) {
       }
     );
 
+    totalReleased += expiredSeatIds.length;
     emitSeatUnlocked(io, show._id.toString(), { seatIds: expiredSeatIds });
   }
+  return totalReleased;
 }
 
 export function startLockCleanupJob(io) {
   const timer = setInterval(() => {
-    releaseExpiredSeatLocks(io).catch((err) => {
-      console.error('[LockCleanup] Sweep failed:', err.message);
-    });
-    syncMissedBookingsForExpiredHalftime().catch((err) => {
-      console.error('[MissedShowSync] Sweep failed:', err.message);
-    });
+    releaseExpiredSeatLocks(io)
+      .then((count) => recordJobRun('lockCleanup', count || 0))
+      .catch((err) => {
+        recordJobRun('lockCleanup', 0, err.message);
+        console.error('[LockCleanup] Sweep failed:', err.message);
+      });
+    syncMissedBookingsForExpiredHalftime()
+      .then((count) => recordJobRun('missedShowSync', count || 0))
+      .catch((err) => {
+        recordJobRun('missedShowSync', 0, err.message);
+        console.error('[MissedShowSync] Sweep failed:', err.message);
+      });
   }, CLEANUP_INTERVAL_MS);
 
   timer.unref();

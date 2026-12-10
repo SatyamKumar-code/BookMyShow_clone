@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { AppError } from '../../middlewares/errorHandler.js';
-import { sendPasswordResetOtpEmail } from '../../services/email.service.js';
+import {
+  sendLogin2faOtpEmail,
+  sendLoginAlertEmail,
+  sendPasswordResetOtpEmail,
+} from '../../services/email.service.js';
 import '../events/venue.model.js';
 import { User } from './auth.model.js';
 
@@ -16,6 +20,7 @@ export function signAuthToken(user) {
     {
       sub: user._id.toString(),
       role: user.role,
+      ver: Number(user.tokenVersion) || 0,
     },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn }
@@ -94,7 +99,7 @@ export async function registerUser({
   return { user: user.toSafeObject(), token };
 }
 
-export async function loginUser({ email, password }) {
+export async function loginUser({ email, password, ipAddress = '', userAgent = '' }) {
   if (!email || !password) {
     throw new AppError('Email and password are required', 400);
   }
@@ -114,8 +119,36 @@ export async function loginUser({ email, password }) {
     throw new AppError('Your account has been deactivated by an administrator.', 403);
   }
 
+  if (user.twoFactorEnabled) {
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    user.loginOtpHash = hashResetOtp(otpCode);
+    user.loginOtpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    await user.save();
+
+    sendLogin2faOtpEmail({
+      toEmail: user.email,
+      userName: user.name,
+      otpCode,
+    }).catch(() => {});
+
+    const isDevDryRun = !env.isProd && !env.smtpHost;
+    return {
+      requiresTwoFactor: true,
+      email: user.email,
+      message: '2FA enabled: enter the 6-digit verification code sent to your email.',
+      ...(isDevDryRun ? { devOtpPreview: otpCode } : {}),
+    };
+  }
+
+  sendLoginAlertEmail({
+    toEmail: user.email,
+    userName: user.name,
+    ipAddress,
+    userAgent,
+  }).catch(() => {});
+
   const token = signAuthToken(user);
-  return { user: user.toSafeObject(), token };
+  return { requiresTwoFactor: false, user: user.toSafeObject(), token };
 }
 
 export async function getUserById(userId) {
@@ -220,9 +253,103 @@ export async function resetPasswordWithOtp({ email, otp, newPassword }) {
   }
 
   user.passwordHash = newPassword;
+  user.tokenVersion = (Number(user.tokenVersion) || 0) + 1;
   user.resetOtpHash = '';
   user.resetOtpExpiresAt = null;
   await user.save();
 
   return { message: 'Password updated cleanly! Please sign in with your new password.' };
+}
+
+export async function changeUserPassword({ userId, currentPassword, newPassword }) {
+  if (!currentPassword || !newPassword) {
+    throw new AppError('Current and new passwords are required', 400);
+  }
+  if (String(newPassword).length < 6) {
+    throw new AppError('New password must be at least 6 characters long', 400);
+  }
+
+  const user = await User.findById(userId)
+    .select('+passwordHash')
+    .populate('assignedVenueId', 'name city screenName address');
+  if (!user) {
+    throw new AppError('User account not found', 404);
+  }
+
+  const matches = await user.comparePassword(currentPassword);
+  if (!matches) {
+    throw new AppError('Current password is incorrect', 401);
+  }
+
+  user.passwordHash = newPassword;
+  user.tokenVersion = (Number(user.tokenVersion) || 0) + 1;
+  await user.save();
+
+  const token = signAuthToken(user);
+  return {
+    user: user.toSafeObject(),
+    token,
+    message: 'Password updated cleanly! Older sessions on other devices have been signed out.',
+  };
+}
+
+export async function logoutAllUserSessions(userId) {
+  await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
+  return { message: 'Signed out from all active devices and browsers cleanly.' };
+}
+
+export async function verifyLoginTwoFactor({ email, otp, ipAddress = '', userAgent = '' }) {
+  if (!email || !otp) {
+    throw new AppError('Email and 6-digit verification code are required', 400);
+  }
+
+  const user = await User.findOne({ email: String(email).trim().toLowerCase() })
+    .select('+loginOtpHash +loginOtpExpiresAt')
+    .populate('assignedVenueId', 'name city screenName address');
+
+  if (!user || user.isActive === false) {
+    throw new AppError('Invalid or expired 2FA verification code', 401);
+  }
+
+  const valid = verifyResetOtpMatch({
+    expectedHash: user.loginOtpHash,
+    expiresAt: user.loginOtpExpiresAt,
+    candidateOtp: otp,
+  });
+  if (!valid) {
+    throw new AppError('Invalid or expired 2FA verification code', 401);
+  }
+
+  user.loginOtpHash = '';
+  user.loginOtpExpiresAt = null;
+  await user.save();
+
+  sendLoginAlertEmail({
+    toEmail: user.email,
+    userName: user.name,
+    ipAddress,
+    userAgent,
+  }).catch(() => {});
+
+  const token = signAuthToken(user);
+  return { user: user.toSafeObject(), token };
+}
+
+export async function toggleUserTwoFactor({ userId, enabled }) {
+  const user = await User.findByIdAndUpdate(
+    userId,
+    { $set: { twoFactorEnabled: Boolean(enabled) } },
+    { new: true }
+  ).populate('assignedVenueId', 'name city screenName address');
+
+  if (!user) {
+    throw new AppError('User account not found', 404);
+  }
+
+  return {
+    user: user.toSafeObject(),
+    message: Boolean(enabled)
+      ? 'Email 2-Factor Authentication enabled for future logins.'
+      : 'Email 2-Factor Authentication disabled.',
+  };
 }

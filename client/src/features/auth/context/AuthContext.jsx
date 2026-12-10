@@ -43,9 +43,8 @@ export function AuthProvider({ children }) {
     setIsAuthModalOpen(false);
   }, []);
 
-  const loginMutation = useMutation({
-    mutationFn: authApi.login,
-    onSuccess: (loggedInUser) => {
+  const completeLoginNavigation = useCallback(
+    (loggedInUser) => {
       queryClient.setQueryData(queryKeys.me, loggedInUser);
       setIsAuthModalOpen(false);
       showToast(`Welcome back, ${loggedInUser.name}!`, 'success');
@@ -55,6 +54,22 @@ export function AuthProvider({ children }) {
         navigate('/staff', { replace: true });
       }
     },
+    [navigate, queryClient, showToast]
+  );
+
+  const loginMutation = useMutation({
+    mutationFn: authApi.login,
+    onSuccess: (res) => {
+      if (res?.requiresTwoFactor) {
+        return;
+      }
+      completeLoginNavigation(res?.user || res);
+    },
+  });
+
+  const verify2faMutation = useMutation({
+    mutationFn: authApi.verifyLogin2fa,
+    onSuccess: completeLoginNavigation,
   });
 
   const registerMutation = useMutation({
@@ -111,9 +126,11 @@ export function AuthProvider({ children }) {
         openAuthModal,
         closeAuthModal,
         login: loginMutation.mutateAsync,
+        verifyLogin2fa: verify2faMutation.mutateAsync,
         register: registerMutation.mutateAsync,
         logout: logoutMutation.mutateAsync,
-        isSubmittingAuth: loginMutation.isPending || registerMutation.isPending,
+        isSubmittingAuth:
+          loginMutation.isPending || verify2faMutation.isPending || registerMutation.isPending,
       }}
     >
       {children}

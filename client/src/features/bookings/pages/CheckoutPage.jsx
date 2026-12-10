@@ -5,11 +5,13 @@ import {
   Clock,
   Coffee,
   CreditCard,
+  Gift,
   Minus,
   Plus,
   ShieldCheck,
   Tag,
   Unlock,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -54,6 +56,9 @@ export function CheckoutPage() {
   const [snackQuantities, setSnackQuantities] = useState({});
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState(null);
+  const [giftCardCodeInput, setGiftCardCodeInput] = useState('');
+  const [giftCardPinInput, setGiftCardPinInput] = useState('');
+  const [appliedGiftCard, setAppliedGiftCard] = useState(null);
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
 
   const snacksQuery = useQuery({
@@ -68,7 +73,15 @@ export function CheckoutPage() {
     enabled: Boolean(lockData),
   });
 
+  const passQuery = useQuery({
+    queryKey: ['bookings', 'pass'],
+    queryFn: bookingsApi.getBmsPass,
+    enabled: Boolean(lockData),
+  });
+
   const walletBalance = walletQuery.data?.walletBalance || 0;
+  const passStatus = passQuery.data?.bmsPass;
+  const passFeeWaived = Boolean(passStatus?.canWaiveConvenienceFee);
   const availableSnacks = snacksQuery.data || [];
 
   const handleTimerExpire = useCallback(() => {
@@ -93,6 +106,19 @@ export function CheckoutPage() {
     onError: (err) => showToast(err.message, 'error'),
   });
 
+  const initiateSplitMutation = useMutation({
+    mutationFn: () =>
+      bookingsApi.initiateSplit({
+        showId: lockData.showId,
+        seatIds: lockData.seats.map((s) => s.seatId),
+      }),
+    onSuccess: (splitSession) => {
+      showToast('15-min Group Split-Pay link created! Share with friends.', 'success');
+      navigate(`/split/${splitSession.splitCode}`, { replace: true });
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
   const validatePromoMutation = useMutation({
     mutationFn: bookingsApi.validatePromo,
     onSuccess: (res) => {
@@ -106,11 +132,29 @@ export function CheckoutPage() {
     onError: (err) => showToast(err.message, 'error'),
   });
 
+  const validateGiftCardMutation = useMutation({
+    mutationFn: bookingsApi.validateGiftCard,
+    onSuccess: (res) => {
+      setAppliedGiftCard({
+        code: res.giftCard.code,
+        pin: giftCardPinInput.trim(),
+        balanceRemaining: Number(res.giftCard.balanceRemaining) || 0,
+        initialAmount: Number(res.giftCard.initialAmount) || 0,
+      });
+      showToast(
+        `Gift Card "${res.giftCard.code}" applied! Balance: ${formatCurrency(res.giftCard.balanceRemaining)}`,
+        'success'
+      );
+    },
+    onError: (err) => showToast(err.message, 'error'),
+  });
+
   const verifyMutation = useMutation({
     mutationFn: bookingsApi.verifyPayment,
     onSuccess: (confirmedBooking) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.myBookings });
       queryClient.invalidateQueries({ queryKey: ['bookings', 'wallet'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings', 'pass'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.showSeats(activeSession.show._id) });
       showToast('Booking confirmed! QR ticket generated.', 'success');
       navigate(`/tickets/${confirmedBooking.bookingCode}`, { replace: true });
@@ -147,26 +191,44 @@ export function CheckoutPage() {
     }
 
     const subtotal = Number(lockData.subtotal) || 0;
-    const convenienceFee = Number(lockData.convenienceFee) || 0;
+    const baseConvenienceFee = Number(lockData.convenienceFee) || 0;
+    const convenienceFee = passFeeWaived ? 0 : baseConvenienceFee;
+    const convenienceFeeSaved = passFeeWaived ? baseConvenienceFee : 0;
     const snacksTotal = selectedSnacksList.reduce(
       (sum, item) => sum + item.price * item.quantity,
       0
     );
     const discountAmount = appliedPromo ? appliedPromo.discountAmount : 0;
     const totalAmount = Math.max(0, subtotal - discountAmount + snacksTotal + convenienceFee);
-    const walletApplied = useWallet ? Math.min(walletBalance, totalAmount) : 0;
-    const onlinePayable = Math.max(0, totalAmount - walletApplied);
+    const giftCardApplied = appliedGiftCard
+      ? Math.min(appliedGiftCard.balanceRemaining, totalAmount)
+      : 0;
+    const remainingAfterGiftCard = Math.max(0, totalAmount - giftCardApplied);
+    const walletApplied = useWallet ? Math.min(walletBalance, remainingAfterGiftCard) : 0;
+    const onlinePayable = Math.max(0, remainingAfterGiftCard - walletApplied);
 
     return {
       subtotal,
       snacksTotal,
       convenienceFee,
+      convenienceFeeSaved,
       discountAmount,
       totalAmount,
+      giftCardApplied,
       walletApplied,
       onlinePayable,
     };
-  }, [activeSession, lockData, legacyOrder, selectedSnacksList, appliedPromo, useWallet, walletBalance]);
+  }, [
+    activeSession,
+    lockData,
+    legacyOrder,
+    selectedSnacksList,
+    appliedPromo,
+    appliedGiftCard,
+    useWallet,
+    walletBalance,
+    passFeeWaived,
+  ]);
 
   if (!activeSession) {
     return (
@@ -204,6 +266,16 @@ export function CheckoutPage() {
     });
   }
 
+  function handleApplyGiftCard(e) {
+    e.preventDefault();
+    if (!giftCardCodeInput.trim() || giftCardPinInput.trim().length !== 4) return;
+    validateGiftCardMutation.mutate({
+      code: giftCardCodeInput.trim(),
+      pin: giftCardPinInput.trim(),
+      payableAmount: pricing.totalAmount,
+    });
+  }
+
   async function handlePayment() {
     setIsProcessingOrder(true);
     try {
@@ -214,15 +286,30 @@ export function CheckoutPage() {
             promoCode: appliedPromo?.code || '',
             snacks: selectedSnacksList.map(({ snackId, quantity }) => ({ snackId, quantity })),
             useWallet: Boolean(useWallet && walletBalance > 0),
+            giftCardCode: appliedGiftCard?.code || '',
+            giftCardPin: appliedGiftCard?.pin || '',
           })
         : legacyOrder;
 
       if (order.isSimulated || !order.razorpayKeyId || order.onlinePayableAmount === 0) {
+        const isOnlyGiftCard =
+          order.onlinePayableAmount === 0 &&
+          (order.giftCardAmountUsed || 0) > 0 &&
+          !(order.walletAmountUsed > 0);
         verifyMutation.mutate({
           bookingId: order._id,
-          paymentMethod: order.onlinePayableAmount === 0 ? 'wallet' : selectedPayment.id,
+          paymentMethod:
+            order.onlinePayableAmount === 0
+              ? isOnlyGiftCard
+                ? 'gift_card'
+                : 'wallet'
+              : selectedPayment.id,
           paymentMethodLabel:
-            order.onlinePayableAmount === 0 ? 'BMS Wallet (Instant)' : selectedPayment.label,
+            order.onlinePayableAmount === 0
+              ? isOnlyGiftCard
+                ? 'BMS Gift Card (Instant)'
+                : 'BMS Wallet / Gift Card (Instant)'
+              : selectedPayment.label,
         });
         return;
       }
@@ -425,6 +512,74 @@ export function CheckoutPage() {
             </div>
           )}
 
+          {/* Gift Card Redemption Panel */}
+          {lockData && (
+            <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+              <div className="flex items-center gap-2">
+                <Gift className="h-4 w-4 text-bms-crimson" />
+                <h2 className="text-sm font-bold text-bms-text">Redeem BMS Gift Card / E-Voucher</h2>
+              </div>
+
+              {appliedGiftCard ? (
+                <div className="mt-3 flex items-center justify-between rounded-lg border border-bms-green/30 bg-bms-green/5 px-3.5 py-2.5 text-xs">
+                  <div>
+                    <p className="font-bold text-bms-green">
+                      {appliedGiftCard.code} Applied (-{formatCurrency(pricing.giftCardApplied)})
+                    </p>
+                    <p className="text-[11px] text-bms-muted">
+                      Card Balance: {formatCurrency(appliedGiftCard.balanceRemaining)} · Unused
+                      balance stays saved
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedGiftCard(null);
+                      setGiftCardCodeInput('');
+                      setGiftCardPinInput('');
+                    }}
+                    className="rounded-full p-1 text-bms-muted hover:bg-white hover:text-bms-crimson"
+                    aria-label="Remove gift card"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleApplyGiftCard} className="mt-3 flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={giftCardCodeInput}
+                    onChange={(e) => setGiftCardCodeInput(e.target.value.toUpperCase())}
+                    placeholder="BMSGIFT-XXXX-XXXX"
+                    className="min-w-[170px] flex-1 rounded-md border border-gray-300 px-3 py-2 font-mono text-xs font-semibold uppercase focus:border-bms-crimson focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={giftCardPinInput}
+                    onChange={(e) =>
+                      setGiftCardPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+                    }
+                    placeholder="4-digit PIN"
+                    className="w-28 rounded-md border border-gray-300 px-3 py-2 font-mono text-xs focus:border-bms-crimson focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      validateGiftCardMutation.isPending ||
+                      !giftCardCodeInput.trim() ||
+                      giftCardPinInput.trim().length !== 4
+                    }
+                    className="rounded-md bg-bms-slate px-4 py-2 text-xs font-semibold text-white hover:bg-bms-slate-dark disabled:opacity-50"
+                  >
+                    {validateGiftCardMutation.isPending ? 'Checking...' : 'Apply'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
           {/* Payment Method Panel */}
           <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
@@ -505,9 +660,26 @@ export function CheckoutPage() {
               {isSubmitting
                 ? 'Confirming Booking & Generating QR...'
                 : pricing.onlinePayable === 0
-                  ? `Confirm Instant Booking via BMS Wallet (${formatCurrency(pricing.totalAmount)})`
+                  ? `Confirm Instant Booking (${formatCurrency(pricing.totalAmount)})`
                   : `Pay ${formatCurrency(pricing.onlinePayable)}`}
             </button>
+
+            {lockData && lockData.seats.length >= 2 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bms-slate/20 bg-gray-50 px-4 py-3 text-xs">
+                <span className="flex items-center gap-1.5 font-semibold text-bms-text">
+                  <Users className="h-4 w-4 text-bms-crimson" />
+                  Booking with friends? Let each person pay their seat share.
+                </span>
+                <button
+                  type="button"
+                  disabled={initiateSplitMutation.isPending}
+                  onClick={() => initiateSplitMutation.mutate()}
+                  className="rounded-md border border-bms-slate bg-white px-3 py-1.5 font-bold text-bms-slate hover:bg-bms-slate hover:text-white disabled:opacity-60"
+                >
+                  {initiateSplitMutation.isPending ? 'Creating Link...' : 'Split Bill with Friends'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -557,15 +729,31 @@ export function CheckoutPage() {
 
             <div className="flex justify-between">
               <span className="text-bms-muted">Convenience Fee (8%)</span>
-              <span className="font-semibold text-bms-text">
-                {formatCurrency(pricing.convenienceFee)}
-              </span>
+              {pricing.convenienceFeeSaved > 0 ? (
+                <span className="font-semibold text-bms-green">
+                  <span className="mr-1.5 text-xs text-gray-400 line-through">
+                    {formatCurrency(pricing.convenienceFeeSaved)}
+                  </span>
+                  ₹0 (Superstar Pass)
+                </span>
+              ) : (
+                <span className="font-semibold text-bms-text">
+                  {formatCurrency(pricing.convenienceFee)}
+                </span>
+              )}
             </div>
 
             {pricing.discountAmount > 0 && (
               <div className="flex justify-between text-bms-green">
                 <span>Promo ({appliedPromo?.code})</span>
                 <span className="font-semibold">- {formatCurrency(pricing.discountAmount)}</span>
+              </div>
+            )}
+
+            {pricing.giftCardApplied > 0 && (
+              <div className="flex justify-between text-bms-green">
+                <span>Gift Card ({appliedGiftCard?.code})</span>
+                <span className="font-semibold">- {formatCurrency(pricing.giftCardApplied)}</span>
               </div>
             )}
 
@@ -578,7 +766,11 @@ export function CheckoutPage() {
           </div>
 
           <div className="mt-4 flex items-center justify-between text-base font-bold text-bms-text">
-            <span>{pricing.walletApplied > 0 ? 'Balance to Pay' : 'Amount Payable'}</span>
+            <span>
+              {pricing.walletApplied > 0 || pricing.giftCardApplied > 0
+                ? 'Balance to Pay'
+                : 'Amount Payable'}
+            </span>
             <span className="text-bms-crimson">
               {formatCurrency(pricing.onlinePayable ?? pricing.totalAmount)}
             </span>

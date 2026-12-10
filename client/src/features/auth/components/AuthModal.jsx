@@ -10,6 +10,7 @@ export function AuthModal() {
     setAuthModalMode,
     closeAuthModal,
     login,
+    verifyLogin2fa,
     register,
     selectedCity,
     isSubmittingAuth,
@@ -38,6 +39,7 @@ export function AuthModal() {
   const isRegister = authModalMode === 'register';
   const isForgot = authModalMode === 'forgot';
   const isReset = authModalMode === 'reset';
+  const is2fa = authModalMode === '2fa';
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -72,6 +74,13 @@ export function AuthModal() {
         return;
       }
 
+      if (is2fa) {
+        await verifyLogin2fa({ email, otp: otpInput });
+        setOtpInput('');
+        setPassword('');
+        return;
+      }
+
       if (isRegister) {
         await register({
           name,
@@ -82,7 +91,17 @@ export function AuthModal() {
           ...(showAdminCode && adminCode.trim() ? { adminCode: adminCode.trim() } : {}),
         });
       } else {
-        await login({ email, password });
+        const res = await login({ email, password });
+        if (res?.requiresTwoFactor) {
+          setOtpInput('');
+          setAuthModalMode('2fa');
+          setInfoMessage(
+            res.devOtpPreview
+              ? `${res.message} (Dev OTP: ${res.devOtpPreview})`
+              : res.message
+          );
+          return;
+        }
       }
       setName('');
       setPassword('');
@@ -118,23 +137,25 @@ export function AuthModal() {
             book<span className="mx-0.5 rounded bg-bms-crimson px-1.5 py-0.5 text-white">my</span>show
           </div>
           <h2 className="mt-3 text-lg font-bold text-bms-text">
-            {isForgot
-              ? 'Forgot Password?'
-              : isReset
-                ? 'Verify OTP & Reset Password'
-                : isRegister
-                  ? 'Create your account'
-                  : 'Sign in to continue'}
+            {is2fa
+              ? 'Enter 2FA Security Code'
+              : isForgot
+                ? 'Forgot Password?'
+                : isReset
+                  ? 'Verify OTP & Reset Password'
+                  : isRegister
+                    ? 'Create your account'
+                    : 'Sign in to continue'}
           </h2>
           <p className="mt-0.5 text-xs text-bms-muted">
-            {isForgot || isReset
-              ? 'Recover access securely via 6-digit Email OTP'
+            {is2fa || isForgot || isReset
+              ? 'Verify your identity via 6-digit Email OTP'
               : 'Book movies, concerts & live shows in seconds'}
           </p>
         </div>
 
         {/* Mode Switcher */}
-        {!isForgot && !isReset && (
+        {!isForgot && !isReset && !is2fa && (
           <div className="mt-5 grid grid-cols-2 rounded-lg bg-gray-100 p-1 text-sm font-medium">
             <button
               type="button"
@@ -196,6 +217,23 @@ export function AuthModal() {
             />
           </div>
 
+          {is2fa && (
+            <div>
+              <label className="block text-xs font-medium text-bms-muted">
+                6-Digit Login Verification OTP
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={6}
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-sm tracking-widest text-bms-text outline-none focus:border-bms-crimson focus:ring-1 focus:ring-bms-crimson"
+              />
+            </div>
+          )}
+
           {isReset && (
             <>
               <div>
@@ -226,7 +264,7 @@ export function AuthModal() {
             </>
           )}
 
-          {!isForgot && !isReset && (
+          {!isForgot && !isReset && !is2fa && (
             <div>
               <div className="flex items-center justify-between">
                 <label className="block text-xs font-medium text-bms-muted">Password</label>
@@ -307,16 +345,18 @@ export function AuthModal() {
           >
             {isSubmittingAuth || resetBusy
               ? 'Please wait...'
-              : isForgot
-                ? 'Send 6-Digit OTP'
-                : isReset
-                  ? 'Reset Password'
-                  : isRegister
-                    ? 'Create Account'
-                    : 'Sign In'}
+              : is2fa
+                ? 'Verify & Complete Sign In'
+                : isForgot
+                  ? 'Send 6-Digit OTP'
+                  : isReset
+                    ? 'Reset Password'
+                    : isRegister
+                      ? 'Create Account'
+                      : 'Sign In'}
           </button>
 
-          {(isForgot || isReset) && (
+          {(isForgot || isReset || is2fa) && (
             <button
               type="button"
               onClick={() => setAuthModalMode('login')}

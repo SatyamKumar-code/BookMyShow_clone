@@ -9,6 +9,7 @@ import {
   deleteEvent,
   generateMonthlyBookingsCsv,
   getAdminShowSeatInspector,
+  getAdminSystemHealth,
   getBookingsAndAnalytics,
   getStaffDailyScanReport,
   invalidateEventsCache,
@@ -251,6 +252,15 @@ export async function purgeCache(req, res, next) {
       clearedKeys,
       message: `Cleared ${clearedKeys} cached event key(s)`,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getSystemHealth(req, res, next) {
+  try {
+    const health = await getAdminSystemHealth({ io: req.app.get('io') });
+    res.status(200).json({ success: true, health });
   } catch (err) {
     next(err);
   }

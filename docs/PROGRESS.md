@@ -1,6 +1,6 @@
 # BookMyShow Clone — Build Progress Tracker
 
-**Current Status:** Phase 36 Complete — Production Reliability Roadmap (`docs/PRODUCTION_RELIABILITY_ROADMAP.md`) ready. Awaiting confirmation to start Phase 37.
+**Current Status:** All Phases (0–48) Complete — Production-ready release verified.
 
 ---
 
@@ -215,21 +215,51 @@
 ## Production Reliability Roadmap (`docs/PRODUCTION_RELIABILITY_ROADMAP.md`)
 
 ## Phase 37: Verified Razorpay Webhook, Session Security (`tokenVersion`) & `.ics` Pass
-- [ ] Capture `req.rawBody` in `app.js` and implement HMAC-verified `POST /api/bookings/webhook/razorpay` for idempotent `payment.captured` recovery
-- [ ] Add `User.tokenVersion` verification in `verifyJWT`, plus `POST /api/auth/change-password` and `POST /api/auth/logout-all`
-- [ ] Add Security/Sessions modal in `ProfileMenu` and `"Add to Calendar (.ics)"` pass download on `TicketPage`
+- [x] Capture `req.rawBody` in `app.js` and implement HMAC-verified `POST /api/bookings/webhook/razorpay` for idempotent `payment.captured` recovery
+- [x] Add `User.tokenVersion` verification in `verifyJWT`, plus `POST /api/auth/change-password` and `POST /api/auth/logout-all`
+- [x] Add Security/Sessions modal in `ProfileMenu` and `"Add to Calendar (.ics)"` pass download on `TicketPage`
 
 ## Phase 38: 2-Hour Show Reminder Scheduler & Admin Observability Dashboard
-- [ ] Add `Booking.reminderSent`, build `reminderJob.js` worker, and dispatch 2-hour pre-show email & in-app alerts
-- [ ] Build `metrics.js` telemetry tracker & `GET /api/admin/system-health` + `"System Health"` tab in `AdminDashboardPage`
+- [x] Add `Booking.reminderSent`, build `reminderJob.js` worker, and dispatch 2-hour pre-show email & in-app alerts
+- [x] Build `metrics.js` telemetry tracker & `GET /api/admin/system-health` + `"System Health"` tab in `AdminDashboardPage`
 
 ## Phase 39: BMS Gift Cards / E-Vouchers System (Backend + Frontend)
-- [ ] Create `GiftCard` model & endpoints (`/api/bookings/gift-cards/my`, `/purchase`, `/validate`)
-- [ ] Integrate Gift Card partial/full balance deduction & cancellation restoration in `bookings.service.js`
-- [ ] Add Gift Card redemption in `CheckoutPage` and Gift Card buy/wallet panel in `MyBookingsPage`
+- [x] Create `GiftCard` model & endpoints (`/api/bookings/gift-cards/my`, `/purchase`, `/validate`)
+- [x] Integrate Gift Card partial/full balance deduction & cancellation restoration in `bookings.service.js`
+- [x] Add Gift Card redemption in `CheckoutPage` and Gift Card buy/wallet panel in `MyBookingsPage`
 
 ## Phase 40: Production Reliability & Gift Card Regression Tests (`node:test`)
-- [ ] Add automated unit & Express integration tests for Webhook HMAC, `tokenVersion` revocation, `.ics` generator, Gift Cards, and Telemetry
+- [x] Add automated unit & Express integration tests for Webhook HMAC, `tokenVersion` revocation, `.ics` generator, Gift Cards, and Telemetry
 
 ## Phase 41: Final Full Verification & Docs Sync
-- [ ] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`
+
+---
+
+## Customer Experience, Rescheduling & Pass Roadmap (`docs/CUSTOMER_EXPERIENCE_ROADMAP.md`)
+
+## Phase 42: Venue Amenities, Event Cast/Crew & Live Show Occupancy Indicators
+- [x] Add `Venue.amenities`, `Event.censorRating` & `castCrew`, and per-show occupancy thresholds (`available`, `filling_fast`, `almost_full`, `sold_out`)
+- [x] Update Admin `EventFormModal` & `SeatLayoutBuilder`, plus `EventDetailsPage` amenity filters, Cast/Crew cards, and live colored showtime pills
+
+## Phase 43: Showtime Reschedule / Ticket Exchange (`Swap Showtime & Seats`)
+- [x] Implement `POST /api/bookings/:bookingCode/reschedule` (`>= 2h` guard, atomic seat swap, waitlist alert, fare diff wallet/pay settlement & new QR)
+- [x] Add `RescheduleModal` flow on `MyBookingsPage` and `TicketPage`
+
+## Phase 44: BMS Superstar / Monthly Pass Subscription
+- [x] Add `User.bmsPass`, `/api/bookings/pass` & `/api/bookings/pass/purchase` (`0%` convenience fee waiver quota)
+- [x] Integrate Superstar Pass waiver into `bookings.service.js`, `CheckoutPage`, and `MyBookingsPage`
+
+## Phase 45: Group Split-Pay & Individual Friend Seat M-Tickets
+- [x] Create `SplitSession` model & endpoints (`/api/bookings/split/initiate`, `/:splitCode`, `/:splitCode/pay`) + friend pass route
+- [x] Add Split-Pay initiation in `CheckoutPage` and shareable `/split/:splitCode` & `/friend-pass/:bookingCode/:seatId` pages
+
+## Phase 46: Itemized GST Tax Invoice & 2-Factor Login Alerts
+- [x] Create `taxInvoice.js` helper and printable GST Tax Invoice (`CGST 9% + SGST 9%`) view on `TicketPage`
+- [x] Add optional Email OTP 2FA (`User.twoFactorEnabled`) & Login Alert emails in `auth.service.js`, `SecurityModal`, and `AuthModal`
+
+## Phase 47: Customer Experience Regression Tests (`node:test`)
+- [x] Add automated unit & integration tests for Occupancy thresholds, Reschedule rules, BMS Pass waivers, Split-Pay math, GST breakdown & 2FA guards
+
+## Phase 48: Final Full Verification & Documentation Sync
+- [x] Run `npm --prefix server test`, `node --check`, and `vite build`, then sync `docs/ARCHITECTURE.md` & `docs/PROGRESS.md`

@@ -27,6 +27,18 @@ export const GENRES = [
 
 export const FORMATS = ['2D', '3D', 'IMAX 2D', 'IMAX 3D', '4DX', 'Live'];
 
+export const CENSOR_RATINGS = ['U', 'UA', 'UA 13+', 'UA 16+', 'A', 'S'];
+
+export const VENUE_AMENITIES = [
+  'M-Ticket',
+  'Dolby Atmos',
+  'IMAX Laser',
+  'Wheelchair Accessible',
+  'Recliner Seats',
+  'Food Court',
+  'Valet Parking',
+];
+
 export const SEAT_STATUS = {
   AVAILABLE: 'available',
   SELECTED: 'selected',

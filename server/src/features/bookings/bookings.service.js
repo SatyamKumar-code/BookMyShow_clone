@@ -8,9 +8,13 @@ import { AppError } from '../../middlewares/errorHandler.js';
 import { Show } from '../events/show.model.js';
 import { computeDynamicSeatPrice, resolveShowPricingContext } from '../events/pricingEngine.js';
 import { Booking } from './booking.model.js';
+import { GiftCard } from './giftCard.model.js';
 import { PromoCode } from './promoCode.model.js';
 import { SnackItem } from './snackItem.model.js';
 import { WalletTransaction } from './walletTransaction.model.js';
+import { validateGiftCardForOrder } from './giftCards.service.js';
+import { formatBmsPassStatus } from './pass.service.js';
+import { signFriendPassToken } from './splitPay.service.js';
 import { computeLoyaltyTier, generateReferralCode, User } from '../auth/auth.model.js';
 import { createInAppNotification } from '../notifications/notification.model.js';
 import { emitSeatBooked, emitSeatLocked, emitSeatUnlocked } from './bookings.socket.js';
@@ -30,7 +34,57 @@ const LOCK_TTL_MS = LOCK_TTL_SECONDS * 1000;
 const MAX_SEATS_PER_BOOKING = 6;
 const CONVENIENCE_FEE_RATE = 0.08;
 const CANCELLATION_FEE_RATE = 0.2;
+export const RESCHEDULE_CUTOFF_MS = 2 * 60 * 60 * 1000;
 export const REFERRAL_BONUS_INR = 100;
+
+export function checkRescheduleEligibility({ booking, now = new Date() }) {
+  if (!booking) return { eligible: false, reason: 'Booking not found' };
+  if (booking.paymentStatus !== 'paid') {
+    return { eligible: false, reason: 'Only confirmed paid tickets can be rescheduled' };
+  }
+  if (booking.entryStatus && booking.entryStatus !== 'pending') {
+    return { eligible: false, reason: 'Scanned or missed tickets cannot be rescheduled' };
+  }
+  const showStart = booking.showId?.startTime ? new Date(booking.showId.startTime) : null;
+  if (!showStart || Number.isNaN(showStart.getTime())) {
+    return { eligible: false, reason: 'Showtime unavailable for rescheduling' };
+  }
+  if (showStart.getTime() - now.getTime() < RESCHEDULE_CUTOFF_MS) {
+    return {
+      eligible: false,
+      reason: 'Rescheduling closes 2 hours before showtime',
+    };
+  }
+  return { eligible: true, reason: '' };
+}
+
+export function calculateRescheduleFareSummary({
+  previousTotalAmount,
+  newSeats = [],
+  existingDiscountAmount = 0,
+  existingSnacksTotal = 0,
+  convenienceFeeRate = CONVENIENCE_FEE_RATE,
+}) {
+  const newSubtotal = newSeats.reduce((sum, s) => sum + Number(s.price), 0);
+  const newConvenienceFee = Math.round(newSubtotal * convenienceFeeRate);
+  const preservedDiscount = Math.min(Math.max(0, Number(existingDiscountAmount) || 0), newSubtotal);
+  const snacks = Math.max(0, Number(existingSnacksTotal) || 0);
+  const newTotalAmount = Math.max(0, newSubtotal - preservedDiscount + snacks + newConvenienceFee);
+  const prevTotal = Math.max(0, Number(previousTotalAmount) || 0);
+  const fareDifference = newTotalAmount - prevTotal;
+
+  return {
+    previousTotalAmount: prevTotal,
+    newSubtotal,
+    newConvenienceFee,
+    preservedDiscount,
+    existingSnacksTotal: snacks,
+    newTotalAmount,
+    fareDifference,
+    walletCreditAmount: fareDifference < 0 ? Math.abs(fareDifference) : 0,
+    additionalPayable: fareDifference > 0 ? fareDifference : 0,
+  };
+}
 
 export function calculateEarnedLoyaltyPoints(totalAmount) {
   const numeric = Math.max(0, Number(totalAmount) || 0);
@@ -83,11 +137,32 @@ function enrichBookingLifecycle(booking, { isAdmin = false } = {}) {
     lifecycleStatus === 'upcoming' &&
     effectiveEntryStatus === 'pending';
 
+  const rescheduleCheck = checkRescheduleEligibility({ booking, now });
+  const canReschedule = !isAdmin && rescheduleCheck.eligible;
+
+  const friendPasses =
+    booking.paymentStatus === 'paid' && Array.isArray(booking.seats)
+      ? booking.seats.map((s) => {
+          const shareToken = signFriendPassToken({
+            bookingCode: booking.bookingCode,
+            seatId: s.seatId,
+          });
+          return {
+            seatId: s.seatId,
+            tier: s.tier,
+            shareToken,
+            path: `/friend-pass/${booking.bookingCode}/${s.seatId}?token=${shareToken}`,
+          };
+        })
+      : [];
+
   return {
     ...booking,
     entryStatus: effectiveEntryStatus,
     lifecycleStatus,
     canCancel,
+    canReschedule,
+    friendPasses,
     refundPreview: canCancel ? calculateCancellationBreakdown(booking, 'original') : null,
     walletRefundPreview: canCancel ? calculateCancellationBreakdown(booking, 'wallet') : null,
   };
@@ -125,13 +200,19 @@ export function computePromoDiscount(promo, subtotal) {
   return Math.min(base, Math.max(0, discount));
 }
 
-export function calculateOrderTotals({ seats = [], snacks = [], promo = null }) {
+export function calculateOrderTotals({
+  seats = [],
+  snacks = [],
+  promo = null,
+  waiveConvenienceFee = false,
+}) {
   const subtotal = seats.reduce((sum, s) => sum + Number(s.price), 0);
   const snacksTotal = snacks.reduce(
     (sum, item) => sum + Number(item.price) * Number(item.quantity),
     0
   );
-  const convenienceFee = Math.round(subtotal * CONVENIENCE_FEE_RATE);
+  const standardConvenienceFee = Math.round(subtotal * CONVENIENCE_FEE_RATE);
+  const convenienceFee = waiveConvenienceFee ? 0 : standardConvenienceFee;
   const discountAmount = computePromoDiscount(promo, subtotal);
   const totalAmount = Math.max(0, subtotal - discountAmount + snacksTotal + convenienceFee);
 
@@ -139,6 +220,8 @@ export function calculateOrderTotals({ seats = [], snacks = [], promo = null }) 
     subtotal,
     snacksTotal,
     convenienceFee,
+    standardConvenienceFee,
+    convenienceFeeSaved: waiveConvenienceFee ? standardConvenienceFee : 0,
     discountAmount,
     totalAmount,
   };
@@ -352,14 +435,14 @@ export async function unlockSeats({ showId, seatIds, userId, io }) {
   const filter =
     uniqueSeatIds.length > 0
       ? {
-          'target.seatId': { $in: uniqueSeatIds },
-          'target.status': 'locked',
-          'target.lockedBy': userObjectId,
-        }
+        'target.seatId': { $in: uniqueSeatIds },
+        'target.status': 'locked',
+        'target.lockedBy': userObjectId,
+      }
       : {
-          'target.status': 'locked',
-          'target.lockedBy': userObjectId,
-        };
+        'target.status': 'locked',
+        'target.lockedBy': userObjectId,
+      };
 
   const before = await Show.findById(showId, { seats: 1 }).lean();
   if (!before) {
@@ -406,6 +489,8 @@ export async function createCheckoutOrder({
   promoCode = '',
   snacks = [],
   useWallet = false,
+  giftCardCode = '',
+  giftCardPin = '',
   userId,
 }) {
   const uniqueSeatIds = normalizeSeatIds(seatIds);
@@ -493,20 +578,47 @@ export async function createCheckoutOrder({
     normalizedPromoCode = promoResult.promo.code;
   }
 
-  const { subtotal, snacksTotal, convenienceFee, discountAmount, totalAmount } =
-    calculateOrderTotals({
-      seats: heldSeats,
-      snacks: resolvedSnacks,
-      promo: validatedPromo,
+  const userCheckoutProfile = await User.findById(userId)
+    .select('walletBalance bmsPass')
+    .lean();
+  const passStatus = formatBmsPassStatus(userCheckoutProfile?.bmsPass, now);
+  const passFeeWaived = passStatus.canWaiveConvenienceFee;
+
+  const {
+    subtotal,
+    snacksTotal,
+    convenienceFee,
+    convenienceFeeSaved,
+    discountAmount,
+    totalAmount,
+  } = calculateOrderTotals({
+    seats: heldSeats,
+    snacks: resolvedSnacks,
+    promo: validatedPromo,
+    waiveConvenienceFee: passFeeWaived,
+  });
+
+  let giftCardAmountUsed = 0;
+  let normalizedGiftCardCode = '';
+  if (giftCardCode && String(giftCardCode).trim()) {
+    const giftCardValidation = await validateGiftCardForOrder({
+      code: giftCardCode,
+      pin: giftCardPin,
+      payableAmount: totalAmount,
+      now,
     });
+    normalizedGiftCardCode = giftCardValidation.giftCard.code;
+    giftCardAmountUsed = giftCardValidation.redeemableAmount;
+  }
+
+  const remainingAfterGiftCard = Math.max(0, totalAmount - giftCardAmountUsed);
 
   let walletAmountUsed = 0;
-  if (useWallet) {
-    const userDoc = await User.findById(userId).select('walletBalance').lean();
-    const availableWallet = Math.max(0, Number(userDoc?.walletBalance) || 0);
-    walletAmountUsed = Math.min(availableWallet, totalAmount);
+  if (useWallet && remainingAfterGiftCard > 0) {
+    const availableWallet = Math.max(0, Number(userCheckoutProfile?.walletBalance) || 0);
+    walletAmountUsed = Math.min(availableWallet, remainingAfterGiftCard);
   }
-  const onlinePayableAmount = Math.max(0, totalAmount - walletAmountUsed);
+  const onlinePayableAmount = Math.max(0, remainingAfterGiftCard - walletAmountUsed);
 
   const bookingCode = `BMS-${new Date().getFullYear()}-${crypto
     .randomBytes(3)
@@ -518,7 +630,10 @@ export async function createCheckoutOrder({
   let isSimulated = true;
 
   if (onlinePayableAmount === 0) {
-    razorpayOrderId = `order_wallet_${crypto.randomBytes(6).toString('hex')}`;
+    razorpayOrderId =
+      giftCardAmountUsed > 0 && walletAmountUsed === 0
+        ? `order_giftcard_${crypto.randomBytes(6).toString('hex')}`
+        : `order_wallet_${crypto.randomBytes(6).toString('hex')}`;
     isSimulated = true;
   } else if (razorpay) {
     const order = await razorpay.orders.create({
@@ -543,8 +658,12 @@ export async function createCheckoutOrder({
     snacks: resolvedSnacks,
     snacksTotal,
     convenienceFee,
+    passFeeWaived,
+    passFeeSaved: convenienceFeeSaved,
     totalAmount,
     walletAmountUsed,
+    giftCardCode: normalizedGiftCardCode,
+    giftCardAmountUsed,
     paymentStatus: 'pending',
     razorpayOrderId,
   });
@@ -562,8 +681,12 @@ export async function createCheckoutOrder({
       snacks: resolvedSnacks,
       snacksTotal,
       convenienceFee,
+      passFeeWaived,
+      passFeeSaved: convenienceFeeSaved,
       totalAmount,
       walletAmountUsed,
+      giftCardCode: normalizedGiftCardCode,
+      giftCardAmountUsed,
       onlinePayableAmount,
       razorpayOrderId,
       isSimulated,
@@ -591,6 +714,7 @@ export async function verifyPaymentAndConfirmBooking({
   razorpaySignature,
   paymentMethod,
   paymentMethodLabel,
+  skipSignatureCheck = false,
   userId,
   io,
 }) {
@@ -611,11 +735,12 @@ export async function verifyPaymentAndConfirmBooking({
     return { booking };
   }
 
+  const giftCardUsed = Number(booking.giftCardAmountUsed) || 0;
   const walletUsed = Number(booking.walletAmountUsed) || 0;
-  const onlinePayable = Math.max(0, (Number(booking.totalAmount) || 0) - walletUsed);
+  const onlinePayable = Math.max(0, (Number(booking.totalAmount) || 0) - giftCardUsed - walletUsed);
 
   const isRazorpayConfigured = Boolean(env.razorpayKeyId && env.razorpayKeySecret);
-  if (isRazorpayConfigured && onlinePayable > 0) {
+  if (!skipSignatureCheck && isRazorpayConfigured && onlinePayable > 0) {
     if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
       throw new AppError('Missing Razorpay verification details', 400);
     }
@@ -633,6 +758,64 @@ export async function verifyPaymentAndConfirmBooking({
   const userObjectId = new mongoose.Types.ObjectId(userId);
   const showId = booking.showId._id.toString();
 
+  let debitedPassWaiver = false;
+  if (booking.passFeeWaived) {
+    const passUser = await User.findOneAndUpdate(
+      {
+        _id: userId,
+        'bmsPass.isActive': true,
+        'bmsPass.expiresAt': { $gt: new Date() },
+        'bmsPass.convenienceWaiversRemaining': { $gte: 1 },
+      },
+      {
+        $inc: {
+          'bmsPass.convenienceWaiversRemaining': -1,
+          'bmsPass.monthlyPerksUsed': 1,
+        },
+      },
+      { new: true }
+    );
+    if (!passUser) {
+      throw new AppError(
+        'Your Superstar Pass fee waiver quota is exhausted or expired. Please retry checkout.',
+        409
+      );
+    }
+    debitedPassWaiver = true;
+  }
+
+  let debitedGiftCard = false;
+  if (giftCardUsed > 0 && booking.giftCardCode) {
+    const updatedCard = await GiftCard.findOneAndUpdate(
+      {
+        code: booking.giftCardCode,
+        isActive: true,
+        expiresAt: { $gt: new Date() },
+        balanceRemaining: { $gte: giftCardUsed },
+      },
+      { $inc: { balanceRemaining: -giftCardUsed } },
+      { new: true }
+    );
+    if (!updatedCard) {
+      if (debitedPassWaiver) {
+        await User.updateOne(
+          { _id: userId },
+          {
+            $inc: {
+              'bmsPass.convenienceWaiversRemaining': 1,
+              'bmsPass.monthlyPerksUsed': -1,
+            },
+          }
+        );
+      }
+      throw new AppError(
+        'Gift Card balance is no longer sufficient or has expired. Please retry checkout.',
+        409
+      );
+    }
+    debitedGiftCard = true;
+  }
+
   let debitedWalletBalance = null;
   if (walletUsed > 0) {
     const updatedUser = await User.findOneAndUpdate(
@@ -641,6 +824,23 @@ export async function verifyPaymentAndConfirmBooking({
       { new: true }
     );
     if (!updatedUser) {
+      if (debitedPassWaiver) {
+        await User.updateOne(
+          { _id: userId },
+          {
+            $inc: {
+              'bmsPass.convenienceWaiversRemaining': 1,
+              'bmsPass.monthlyPerksUsed': -1,
+            },
+          }
+        );
+      }
+      if (debitedGiftCard) {
+        await GiftCard.updateOne(
+          { code: booking.giftCardCode },
+          { $inc: { balanceRemaining: giftCardUsed } }
+        );
+      }
       throw new AppError(
         'Insufficient BMS Wallet balance for this order. Please retry checkout.',
         409
@@ -676,8 +876,25 @@ export async function verifyPaymentAndConfirmBooking({
   );
 
   if (!updatedShow) {
+    if (debitedPassWaiver) {
+      await User.updateOne(
+        { _id: userId },
+        {
+          $inc: {
+            'bmsPass.convenienceWaiversRemaining': 1,
+            'bmsPass.monthlyPerksUsed': -1,
+          },
+        }
+      );
+    }
     if (walletUsed > 0) {
       await User.updateOne({ _id: userId }, { $inc: { walletBalance: walletUsed } });
+    }
+    if (debitedGiftCard) {
+      await GiftCard.updateOne(
+        { code: booking.giftCardCode },
+        { $inc: { balanceRemaining: giftCardUsed } }
+      );
     }
     booking.paymentStatus = 'failed';
     await booking.save();
@@ -716,12 +933,26 @@ export async function verifyPaymentAndConfirmBooking({
     },
   });
 
-  let resolvedMethod = onlinePayable === 0 ? 'wallet' : paymentMethod || 'upi';
+  const prefixParts = [];
+  if (giftCardUsed > 0) prefixParts.push(`Gift Card (₹${giftCardUsed})`);
+  if (walletUsed > 0) prefixParts.push(`BMS Wallet (₹${walletUsed})`);
+  const creditsPrefix = prefixParts.join(' + ');
+
+  let resolvedMethod =
+    onlinePayable === 0
+      ? giftCardUsed > 0 && walletUsed === 0
+        ? 'gift_card'
+        : 'wallet'
+      : paymentMethod || 'upi';
   let resolvedMethodLabel =
     onlinePayable === 0
-      ? 'BMS Wallet (Instant)'
-      : walletUsed > 0
-        ? `BMS Wallet (₹${walletUsed}) + ${paymentMethodLabel || 'UPI'}`
+      ? giftCardUsed > 0 && walletUsed === 0
+        ? 'BMS Gift Card (Instant)'
+        : walletUsed > 0 && giftCardUsed === 0
+          ? 'BMS Wallet (Instant)'
+          : creditsPrefix
+      : creditsPrefix
+        ? `${creditsPrefix} + ${paymentMethodLabel || 'UPI'}`
         : paymentMethodLabel || 'UPI (Google Pay / PhonePe)';
 
   if (isRazorpayConfigured && razorpayPaymentId && onlinePayable > 0) {
@@ -733,17 +964,15 @@ export async function verifyPaymentAndConfirmBooking({
         resolvedMethod = validMethods.includes(paymentInfo.method)
           ? paymentInfo.method
           : 'razorpay';
-        resolvedMethodLabel =
-          walletUsed > 0
-            ? `BMS Wallet (₹${walletUsed}) + ${paymentInfo.method.toUpperCase()} (Razorpay)`
-            : `${paymentInfo.method.toUpperCase()} (Razorpay Original Source)`;
+        resolvedMethodLabel = creditsPrefix
+          ? `${creditsPrefix} + ${paymentInfo.method.toUpperCase()} (Razorpay)`
+          : `${paymentInfo.method.toUpperCase()} (Razorpay Original Source)`;
       }
     } catch {
       resolvedMethod = 'razorpay';
-      resolvedMethodLabel =
-        walletUsed > 0
-          ? `BMS Wallet (₹${walletUsed}) + Razorpay`
-          : 'Razorpay Original Payment Source';
+      resolvedMethodLabel = creditsPrefix
+        ? `${creditsPrefix} + Razorpay`
+        : 'Razorpay Original Payment Source';
     }
   }
 
@@ -752,7 +981,9 @@ export async function verifyPaymentAndConfirmBooking({
   booking.paymentMethodLabel = resolvedMethodLabel;
   booking.razorpayPaymentId =
     onlinePayable === 0
-      ? `pay_wallet_${crypto.randomBytes(6).toString('hex')}`
+      ? giftCardUsed > 0 && walletUsed === 0
+        ? `pay_giftcard_${crypto.randomBytes(6).toString('hex')}`
+        : `pay_wallet_${crypto.randomBytes(6).toString('hex')}`
       : razorpayPaymentId || `pay_sim_${crypto.randomBytes(6).toString('hex')}`;
   booking.qrCodeDataUrl = qrCodeDataUrl;
   booking.qrSignature = signedQrObject.sig;
@@ -848,7 +1079,7 @@ export async function verifyPaymentAndConfirmBooking({
     toEmail: booking.userId?.email,
     userName: booking.userId?.name,
     booking: booking.toObject(),
-  }).catch(() => {});
+  }).catch(() => { });
 
   return { booking: enrichBookingLifecycle(booking.toObject()) };
 }
@@ -901,11 +1132,25 @@ export async function cancelBooking({
   let refundedToLabel = booking.paymentMethodLabel || 'Original Payment Method';
   let updatedWalletBalance = null;
 
+  const giftCardPortion = Number(booking.giftCardAmountUsed) || 0;
+  const giftCardReturnAmount =
+    giftCardPortion > 0 && booking.giftCardCode
+      ? Math.min(breakdown.refundAmount, giftCardPortion)
+      : 0;
+  const remainingRefundAfterGiftCard = Math.max(0, breakdown.refundAmount - giftCardReturnAmount);
+
+  if (giftCardReturnAmount > 0 && booking.giftCardCode) {
+    await GiftCard.updateOne(
+      { code: booking.giftCardCode },
+      { $inc: { balanceRemaining: giftCardReturnAmount } }
+    );
+  }
+
   if (targetDestination === 'wallet') {
-    if (breakdown.refundAmount > 0) {
+    if (remainingRefundAfterGiftCard > 0) {
       const creditedUser = await User.findByIdAndUpdate(
         ownerId,
-        { $inc: { walletBalance: breakdown.refundAmount } },
+        { $inc: { walletBalance: remainingRefundAfterGiftCard } },
         { new: true }
       );
       updatedWalletBalance = creditedUser?.walletBalance ?? 0;
@@ -914,26 +1159,35 @@ export async function cancelBooking({
         userId: ownerId,
         type: 'credit',
         source: 'refund_credit',
-        amount: breakdown.refundAmount,
+        amount: remainingRefundAfterGiftCard,
         balanceAfter: updatedWalletBalance,
         bookingCode: booking.bookingCode,
         description: `0%-fee instant refund for ${booking.eventId?.title || 'Booking'} (${booking.bookingCode})`,
       });
     }
     razorpayRefundId = `rfnd_wallet_${crypto.randomBytes(6).toString('hex')}`;
-    refundedToLabel = 'BMS Wallet (Instant · 0% Fee)';
+    refundedToLabel =
+      giftCardReturnAmount > 0 && remainingRefundAfterGiftCard > 0
+        ? `Gift Card (₹${giftCardReturnAmount}) + BMS Wallet (₹${remainingRefundAfterGiftCard})`
+        : giftCardReturnAmount > 0
+          ? `BMS Gift Card ${booking.giftCardCode} (Restored)`
+          : 'BMS Wallet (Instant · 0% Fee)';
   } else {
     const razorpay = getRazorpayClient();
     const walletPortion = Number(booking.walletAmountUsed) || 0;
-    const onlinePortion = Math.max(0, (Number(booking.totalAmount) || 0) - walletPortion);
-    const externalRefundAmount = Math.min(breakdown.refundAmount, onlinePortion);
-    const walletReturnAmount = Math.max(0, breakdown.refundAmount - externalRefundAmount);
+    const onlinePortion = Math.max(
+      0,
+      (Number(booking.totalAmount) || 0) - giftCardPortion - walletPortion
+    );
+    const externalRefundAmount = Math.min(remainingRefundAfterGiftCard, onlinePortion);
+    const walletReturnAmount = Math.max(0, remainingRefundAfterGiftCard - externalRefundAmount);
 
     const isLivePayment =
       Boolean(razorpay) &&
       booking.razorpayPaymentId &&
       !booking.razorpayPaymentId.startsWith('pay_sim_') &&
-      !booking.razorpayPaymentId.startsWith('pay_wallet_');
+      !booking.razorpayPaymentId.startsWith('pay_wallet_') &&
+      !booking.razorpayPaymentId.startsWith('pay_giftcard_');
 
     if (isLivePayment && externalRefundAmount > 0) {
       try {
@@ -946,6 +1200,12 @@ export async function cancelBooking({
         });
         razorpayRefundId = refundRes.id;
       } catch (err) {
+        if (giftCardReturnAmount > 0 && booking.giftCardCode) {
+          await GiftCard.updateOne(
+            { code: booking.giftCardCode },
+            { $inc: { balanceRemaining: -giftCardReturnAmount } }
+          );
+        }
         throw new AppError(
           `Original payment refund failed: ${err?.error?.description || err.message}`,
           502
@@ -970,6 +1230,13 @@ export async function cancelBooking({
         bookingCode: booking.bookingCode,
         description: `Wallet portion refund for ${booking.bookingCode}`,
       });
+    }
+
+    if (giftCardReturnAmount > 0 && remainingRefundAfterGiftCard === 0) {
+      razorpayRefundId = `rfnd_giftcard_${crypto.randomBytes(6).toString('hex')}`;
+      refundedToLabel = `BMS Gift Card ${booking.giftCardCode} (Balance Restored)`;
+    } else if (giftCardReturnAmount > 0) {
+      refundedToLabel = `Gift Card (₹${giftCardReturnAmount} restored) + ${refundedToLabel}`;
     }
   }
 
@@ -1006,7 +1273,7 @@ export async function cancelBooking({
   await booking.save();
 
   emitSeatUnlocked(io, showId, { seatIds });
-  notifyWaitlistForShow(showId).catch(() => {});
+  notifyWaitlistForShow(showId).catch(() => { });
 
   const refundSummary = {
     ...breakdown,
@@ -1019,7 +1286,7 @@ export async function cancelBooking({
     userName: booking.userId?.name,
     booking: booking.toObject(),
     refundSummary,
-  }).catch(() => {});
+  }).catch(() => { });
 
   createInAppNotification({
     userId: ownerId,
@@ -1133,4 +1400,342 @@ export async function getBookingByCode(bookingCode, user) {
   }
 
   return enrichBookingLifecycle(booking, { isAdmin: user.role === 'admin' });
+}
+
+/**
+ * Verify Razorpay webhook X-Razorpay-Signature in constant time over exact rawBody bytes.
+ */
+export function verifyRazorpayWebhookSignature({
+  rawBody,
+  signatureHeader,
+  secret = env.razorpayWebhookSecret,
+}) {
+  if (!secret || !rawBody || !signatureHeader) return false;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex');
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(String(signatureHeader).trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Process Razorpay server-to-server webhook (`payment.captured`) idempotently so
+ * dropped client connections still confirm paid tickets cleanly.
+ */
+export async function handleRazorpayWebhook({
+  rawBody,
+  signatureHeader,
+  payload,
+  io,
+}) {
+  if (!env.razorpayWebhookSecret) {
+    throw new AppError('Razorpay webhook secret is not configured on this server', 400);
+  }
+
+  const isValid = verifyRazorpayWebhookSignature({
+    rawBody,
+    signatureHeader,
+    secret: env.razorpayWebhookSecret,
+  });
+  if (!isValid) {
+    throw new AppError('Invalid Razorpay webhook signature', 401);
+  }
+
+  const eventName = payload?.event || '';
+  if (eventName !== 'payment.captured') {
+    return { handled: false, event: eventName, reason: 'Ignored non-capture event' };
+  }
+
+  const paymentEntity = payload?.payload?.payment?.entity;
+  const orderId = paymentEntity?.order_id;
+  if (!orderId) {
+    return { handled: false, event: eventName, reason: 'Missing order_id' };
+  }
+
+  const booking = await Booking.findOne({ razorpayOrderId: orderId })
+    .select('_id userId paymentStatus bookingCode')
+    .lean();
+
+  if (!booking) {
+    return { handled: false, event: eventName, reason: 'Order not found' };
+  }
+  if (booking.paymentStatus === 'paid') {
+    return { handled: true, idempotentSkip: true, bookingCode: booking.bookingCode };
+  }
+
+  const method = paymentEntity.method || 'razorpay';
+  await verifyPaymentAndConfirmBooking({
+    bookingId: booking._id.toString(),
+    razorpayOrderId: orderId,
+    razorpayPaymentId: paymentEntity.id,
+    paymentMethod: ['upi', 'card', 'netbanking', 'wallet'].includes(method) ? method : 'razorpay',
+    paymentMethodLabel: `${method.toUpperCase()} (Webhook Recovered)`,
+    skipSignatureCheck: true,
+    userId: booking.userId.toString(),
+    io,
+  });
+
+  return { handled: true, recovered: true, bookingCode: booking.bookingCode };
+}
+
+/**
+ * Reschedule an eligible paid booking (>= 2h before showtime) to another showtime
+ * of the same event, atomically swapping seats and settling any fare difference.
+ */
+export async function rescheduleBooking({
+  bookingCode,
+  targetShowId,
+  seatIds,
+  useWallet = true,
+  userId,
+  io,
+}) {
+  const booking = await Booking.findOne({ bookingCode })
+    .populate('userId', 'name email')
+    .populate('eventId', 'title posterUrl category')
+    .populate('venueId', 'name city address screenName')
+    .populate('showId', 'startTime format language');
+
+  if (!booking) {
+    throw new AppError('Booking not found', 404);
+  }
+  const ownerId = booking.userId?._id?.toString() || booking.userId?.toString();
+  if (ownerId !== userId) {
+    throw new AppError('Forbidden: you can only reschedule your own booking', 403);
+  }
+
+  const now = new Date();
+  const eligibility = checkRescheduleEligibility({ booking, now });
+  if (!eligibility.eligible) {
+    throw new AppError(eligibility.reason, 400);
+  }
+
+  const targetSeatIds = normalizeSeatIds(seatIds);
+  if (targetSeatIds.length !== booking.seats.length) {
+    throw new AppError(
+      `Please select exactly ${booking.seats.length} seat(s) to match your original booking`,
+      400
+    );
+  }
+
+  const oldShowId = booking.showId._id.toString();
+  const oldSeatIds = booking.seats.map((s) => s.seatId);
+  const isSameSeatsSameShow =
+    targetShowId === oldShowId &&
+    targetSeatIds.every((id) => oldSeatIds.includes(id)) &&
+    oldSeatIds.every((id) => targetSeatIds.includes(id));
+
+  if (isSameSeatsSameShow) {
+    throw new AppError('Select a different showtime or different seats to reschedule', 400);
+  }
+
+  const targetShow = await Show.findById(targetShowId)
+    .populate('venueId', 'name city address screenName')
+    .lean();
+
+  if (!targetShow || targetShow.isCancelled) {
+    throw new AppError('Target showtime not found or has been cancelled', 404);
+  }
+  if (new Date(targetShow.startTime) <= now) {
+    throw new AppError('Target showtime has already started', 400);
+  }
+  if (targetShow.eventId.toString() !== booking.eventId._id.toString()) {
+    throw new AppError('You can only reschedule to another showtime of the same event', 400);
+  }
+
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+  const claimedTargetShow = await Show.findOneAndUpdate(
+    {
+      _id: targetShowId,
+      seats: {
+        $all: targetSeatIds.map((seatId) => ({
+          $elemMatch: {
+            seatId,
+            $or: [
+              { status: 'available' },
+              { status: 'locked', lockExpiresAt: { $lt: now } },
+              { status: 'locked', lockedBy: userObjectId },
+            ],
+          },
+        })),
+      },
+    },
+    {
+      $set: {
+        'seats.$[target].status': 'booked',
+        'seats.$[target].lockedBy': null,
+        'seats.$[target].lockExpiresAt': null,
+      },
+    },
+    {
+      new: true,
+      arrayFilters: [{ 'target.seatId': { $in: targetSeatIds } }],
+    }
+  ).lean();
+
+  if (!claimedTargetShow) {
+    throw new AppError(
+      'One or more target seats are already booked or held. Please choose other seats.',
+      409
+    );
+  }
+
+  const pricingMeta = resolveShowPricingContext(claimedTargetShow, now);
+  const newSeats = claimedTargetShow.seats
+    .filter((s) => targetSeatIds.includes(s.seatId))
+    .map((s) => {
+      const computed = computeDynamicSeatPrice({
+        basePrice: s.price,
+        context: pricingMeta,
+      });
+      return {
+        seatId: s.seatId,
+        tier: s.tier,
+        price: computed.effectivePrice,
+      };
+    });
+
+  const fareSummary = calculateRescheduleFareSummary({
+    previousTotalAmount: booking.totalAmount,
+    newSeats,
+    existingDiscountAmount: booking.discountAmount,
+    existingSnacksTotal: booking.snacksTotal,
+  });
+
+  let updatedWalletBalance = null;
+  let walletUsedForDiff = 0;
+
+  if (fareSummary.additionalPayable > 0 && useWallet) {
+    const userDoc = await User.findById(userId).select('walletBalance').lean();
+    const availWallet = Math.max(0, Number(userDoc?.walletBalance) || 0);
+    const debitAmount = Math.min(availWallet, fareSummary.additionalPayable);
+    if (debitAmount > 0) {
+      const debitedUser = await User.findOneAndUpdate(
+        { _id: userId, walletBalance: { $gte: debitAmount } },
+        { $inc: { walletBalance: -debitAmount } },
+        { new: true }
+      );
+      if (debitedUser) {
+        walletUsedForDiff = debitAmount;
+        updatedWalletBalance = debitedUser.walletBalance;
+        await WalletTransaction.create({
+          userId,
+          type: 'debit',
+          source: 'booking_payment',
+          amount: debitAmount,
+          balanceAfter: updatedWalletBalance,
+          bookingCode: booking.bookingCode,
+          description: `Reschedule fare difference for ${booking.bookingCode}`,
+        });
+      }
+    }
+  } else if (fareSummary.walletCreditAmount > 0) {
+    const creditedUser = await User.findByIdAndUpdate(
+      userId,
+      { $inc: { walletBalance: fareSummary.walletCreditAmount } },
+      { new: true }
+    );
+    updatedWalletBalance = creditedUser?.walletBalance ?? 0;
+    await WalletTransaction.create({
+      userId,
+      type: 'credit',
+      source: 'refund_credit',
+      amount: fareSummary.walletCreditAmount,
+      balanceAfter: updatedWalletBalance,
+      bookingCode: booking.bookingCode,
+      description: `Reschedule savings refund for ${booking.bookingCode}`,
+    });
+  }
+
+  // Release previously booked seats
+  await Show.updateOne(
+    { _id: oldShowId },
+    {
+      $set: {
+        'seats.$[prev].status': 'available',
+        'seats.$[prev].lockedBy': null,
+        'seats.$[prev].lockExpiresAt': null,
+      },
+    },
+    {
+      arrayFilters: [
+        {
+          'prev.seatId': { $in: oldSeatIds },
+          'prev.status': 'booked',
+        },
+      ],
+    }
+  );
+
+  await clearRedisSeatLockShadow(targetShowId, targetSeatIds);
+  emitSeatUnlocked(io, oldShowId, { seatIds: oldSeatIds });
+  emitSeatBooked(io, targetShowId, { seatIds: targetSeatIds });
+  if (oldShowId !== targetShowId) {
+    notifyWaitlistForShow(oldShowId).catch(() => {});
+  }
+
+  const signedQrObject = signQrPayload({
+    bookingCode: booking.bookingCode,
+    event: booking.eventId.title,
+    venue: `${targetShow.venueId.name} (${targetShow.venueId.screenName})`,
+    showTime: targetShow.startTime,
+    seats: targetSeatIds,
+  });
+
+  const qrCodeDataUrl = await QRCode.toDataURL(JSON.stringify(signedQrObject), {
+    width: 240,
+    margin: 2,
+    color: { dark: '#1F2533', light: '#FFFFFF' },
+  });
+
+  booking.rescheduledFrom = {
+    showId: booking.showId._id,
+    showStartTime: booking.showId.startTime,
+    venueName: booking.venueId?.name || '',
+    seats: oldSeatIds,
+    totalAmount: booking.totalAmount,
+    rescheduledAt: now,
+  };
+  booking.rescheduledCount = (Number(booking.rescheduledCount) || 0) + 1;
+  booking.showId = targetShow._id;
+  booking.venueId = targetShow.venueId._id;
+  booking.seats = newSeats;
+  booking.subtotal = fareSummary.newSubtotal;
+  booking.discountAmount = fareSummary.preservedDiscount;
+  booking.convenienceFee = fareSummary.newConvenienceFee;
+  booking.totalAmount = fareSummary.newTotalAmount;
+  booking.walletAmountUsed = (Number(booking.walletAmountUsed) || 0) + walletUsedForDiff;
+  booking.qrCodeDataUrl = qrCodeDataUrl;
+  booking.qrSignature = signedQrObject.sig;
+  booking.reminderSent = false;
+  await booking.save();
+
+  const updatedBooking = await Booking.findById(booking._id)
+    .populate('eventId', 'title posterUrl category durationMinutes')
+    .populate('venueId', 'name city address screenName')
+    .populate('showId', 'startTime format language')
+    .lean();
+
+  createInAppNotification({
+    userId,
+    type: 'booking',
+    title: 'Showtime Rescheduled!',
+    message: `${booking.bookingCode} moved to ${targetShow.venueId.name} (${targetSeatIds.join(', ')}).`,
+    link: `/tickets/${booking.bookingCode}`,
+  });
+
+  sendBookingConfirmationEmail({
+    toEmail: booking.userId?.email,
+    userName: booking.userId?.name,
+    booking: updatedBooking,
+  }).catch(() => {});
+
+  return {
+    booking: enrichBookingLifecycle(updatedBooking),
+    fareSummary,
+    walletBalance: updatedWalletBalance,
+  };
 }

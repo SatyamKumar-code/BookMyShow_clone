@@ -1,4 +1,5 @@
 import { getRedisStatus, redisClient } from '../../config/redis.js';
+import { recordCacheEvent } from '../../config/metrics.js';
 import { AppError } from '../../middlewares/errorHandler.js';
 import { sendWaitlistNotificationEmail } from '../../services/email.service.js';
 import { invalidateEventsCache } from '../admin/admin.service.js';
@@ -39,8 +40,10 @@ export async function listEvents({ city, category, genre, language, search } = {
     try {
       const cached = await redisClient.get(cacheKey);
       if (cached) {
+        recordCacheEvent(true);
         return { events: JSON.parse(cached), cacheHit: true };
       }
+      recordCacheEvent(false);
     } catch (err) {
       console.warn('[Redis] Cache read skipped:', err.message);
     }
@@ -91,8 +94,10 @@ export async function getEventById(idOrSlug) {
     try {
       const cached = await redisClient.get(cacheKey);
       if (cached) {
+        recordCacheEvent(true);
         return { event: JSON.parse(cached), cacheHit: true };
       }
+      recordCacheEvent(false);
     } catch (err) {
       console.warn('[Redis] Detail cache read skipped:', err.message);
     }
@@ -120,6 +125,25 @@ export async function getEventById(idOrSlug) {
 }
 
 /**
+ * Classify live showtime seat occupancy into BookMyShow status tiers.
+ */
+export function classifyShowOccupancy({ totalSeats, availableCount }) {
+  const safeTotal = Math.max(0, Number(totalSeats) || 0);
+  const safeAvail = Math.max(0, Number(availableCount) || 0);
+  if (safeTotal === 0 || safeAvail === 0) {
+    return { bookedPercent: 100, occupancyStatus: 'sold_out' };
+  }
+  const bookedPercent = Math.round(((safeTotal - safeAvail) / safeTotal) * 100);
+  if (bookedPercent >= 85) {
+    return { bookedPercent, occupancyStatus: 'almost_full' };
+  }
+  if (bookedPercent >= 60) {
+    return { bookedPercent, occupancyStatus: 'filling_fast' };
+  }
+  return { bookedPercent, occupancyStatus: 'available' };
+}
+
+/**
  * Return grouped venues and upcoming showtimes for an event in a city/date.
  */
 export async function getShowsForEvent(eventId, { city, date, language, format } = {}) {
@@ -143,7 +167,7 @@ export async function getShowsForEvent(eventId, { city, date, language, format }
   }
 
   const allUpcoming = await Show.find(query)
-    .populate('venueId', 'name city address screenName')
+    .populate('venueId', 'name city address screenName amenities')
     .sort({ startTime: 1 })
     .lean();
 
@@ -176,6 +200,7 @@ export async function getShowsForEvent(eventId, { city, date, language, format }
           city: venue.city,
           address: venue.address,
           screenName: venue.screenName,
+          amenities: Array.isArray(venue.amenities) ? venue.amenities : ['M-Ticket'],
         },
         showtimes: [],
       });
@@ -187,6 +212,10 @@ export async function getShowsForEvent(eventId, { city, date, language, format }
         seat.status === 'available' ||
         (seat.status === 'locked' && seat.lockExpiresAt && new Date(seat.lockExpiresAt) <= now)
     ).length;
+    const { bookedPercent, occupancyStatus } = classifyShowOccupancy({
+      totalSeats,
+      availableCount,
+    });
 
     venueMap.get(vKey).showtimes.push({
       _id: show._id,
@@ -195,6 +224,8 @@ export async function getShowsForEvent(eventId, { city, date, language, format }
       language: show.language,
       totalSeats,
       availableCount,
+      bookedPercent,
+      occupancyStatus,
     });
   }
 

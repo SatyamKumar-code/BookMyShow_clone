@@ -13,6 +13,7 @@ import { RevenueStats } from '../components/RevenueStats.jsx';
 import { SeatLayoutBuilder } from '../components/SeatLayoutBuilder.jsx';
 import { ShowSeatInspectorModal } from '../components/ShowSeatInspectorModal.jsx';
 import { StaffManagementPanel } from '../components/StaffManagementPanel.jsx';
+import { SystemHealthPanel } from '../components/SystemHealthPanel.jsx';
 import { PromosAndSnacksPanel } from '../components/PromosAndSnacksPanel.jsx';
 import { QrTicketScanner } from '../../staff/components/QrTicketScanner.jsx';
 
@@ -291,6 +292,7 @@ export function AdminDashboardPage() {
             { id: 'staff', label: 'Staff & Daily Scans' },
             { id: 'scanner', label: 'Gate QR Scanner' },
             { id: 'audit', label: 'Audit Log' },
+            { id: 'system', label: 'System Health' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -761,6 +763,7 @@ export function AdminDashboardPage() {
         )}
 
         {activeTab === 'audit' && <AuditLogPanel />}
+        {activeTab === 'system' && <SystemHealthPanel />}
       </div>
 
       <EventFormModal

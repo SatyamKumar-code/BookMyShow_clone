@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BellRing, Calendar, Clock, MapPin, Play, Star, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, BellRing, Calendar, Clock, MapPin, Play, Star, ThumbsUp, Users } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../auth/context/AuthContext.jsx';
 import { useToast } from '../../../shared/components/Toast.jsx';
@@ -24,6 +24,7 @@ export function EventDetailsPage() {
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedLanguage, setSelectedLanguage] = useState('All');
   const [selectedFormat, setSelectedFormat] = useState('All');
+  const [selectedAmenity, setSelectedAmenity] = useState('All');
   const [showAllCities, setShowAllCities] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
 
@@ -65,6 +66,21 @@ export function EventDetailsPage() {
   const venues = showsData?.venues || [];
   const availableDates = showsData?.availableDates || [];
   const activeDate = selectedDate || showsData?.selectedDate || '';
+
+  const allVenueAmenities = useMemo(() => {
+    const set = new Set();
+    for (const entry of venues) {
+      for (const a of entry.venue?.amenities || []) {
+        set.add(a);
+      }
+    }
+    return Array.from(set);
+  }, [venues]);
+
+  const filteredVenues = useMemo(() => {
+    if (selectedAmenity === 'All') return venues;
+    return venues.filter((entry) => (entry.venue?.amenities || []).includes(selectedAmenity));
+  }, [venues, selectedAmenity]);
 
   const dateCards = useMemo(
     () =>
@@ -223,6 +239,10 @@ export function EventDetailsPage() {
                   {formatDuration(event.durationMinutes)}
                 </span>
                 <span>•</span>
+                <span className="rounded border border-white/40 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                  {event.censorRating || 'UA'}
+                </span>
+                <span>•</span>
                 <span>{event.genres?.join(', ')}</span>
                 <span>•</span>
                 <span className="inline-flex items-center gap-1">
@@ -243,6 +263,34 @@ export function EventDetailsPage() {
           </div>
         </div>
       </section>
+
+      {/* Cast & Crew Strip */}
+      {event.castCrew?.length > 0 && (
+        <section className="mx-auto mt-6 max-w-7xl px-4">
+          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-bms-crimson" />
+              <h2 className="text-sm font-bold text-bms-text">Cast &amp; Crew</h2>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-3">
+              {event.castCrew.map((member, idx) => (
+                <div
+                  key={`${member.name}-${idx}`}
+                  className="flex items-center gap-2.5 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2"
+                >
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-bms-slate text-xs font-bold text-white">
+                    {member.name.slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-bms-text">{member.name}</p>
+                    <p className="text-[11px] text-bms-muted">{member.role || 'Cast'}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Showtimes & Venue Selection */}
       <section className="mx-auto mt-8 max-w-7xl px-4">
@@ -303,6 +351,21 @@ export function EventDetailsPage() {
                 ))}
               </select>
 
+              {allVenueAmenities.length > 0 && (
+                <select
+                  value={selectedAmenity}
+                  onChange={(e) => setSelectedAmenity(e.target.value)}
+                  className="rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-medium"
+                >
+                  <option value="All">All Amenities</option>
+                  {allVenueAmenities.map((amenity) => (
+                    <option key={amenity} value={amenity}>
+                      {amenity}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowAllCities((prev) => !prev)}
@@ -319,24 +382,34 @@ export function EventDetailsPage() {
               <p className="py-8 text-center text-sm text-bms-muted">Loading showtimes...</p>
             )}
 
-            {!showsQuery.isLoading && venues.length === 0 && (
+            {!showsQuery.isLoading && filteredVenues.length === 0 && (
               <div className="py-10 text-center">
                 <p className="text-sm font-semibold text-bms-text">
                   No shows available in {showAllCities ? 'any city' : selectedCity} for this selection.
                 </p>
-                {!showAllCities && (
+                {selectedAmenity !== 'All' ? (
                   <button
                     type="button"
-                    onClick={() => setShowAllCities(true)}
-                    className="mt-3 rounded-md bg-bms-crimson px-4 py-2 text-xs font-semibold text-white hover:bg-bms-crimson-hover"
+                    onClick={() => setSelectedAmenity('All')}
+                    className="mt-3 rounded-md bg-bms-slate px-4 py-2 text-xs font-semibold text-white"
                   >
-                    View Shows Across All Cities
+                    Clear Amenity Filter
                   </button>
+                ) : (
+                  !showAllCities && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCities(true)}
+                      className="mt-3 rounded-md bg-bms-crimson px-4 py-2 text-xs font-semibold text-white hover:bg-bms-crimson-hover"
+                    >
+                      View Shows Across All Cities
+                    </button>
+                  )
                 )}
               </div>
             )}
 
-            {venues.map(({ venue, showtimes }) => (
+            {filteredVenues.map(({ venue, showtimes }) => (
               <div
                 key={venue._id}
                 className="flex flex-col justify-between gap-4 py-5 md:flex-row md:items-center"
@@ -347,45 +420,72 @@ export function EventDetailsPage() {
                     <MapPin className="h-3.5 w-3.5 text-bms-crimson" />
                     {venue.address || venue.city} · {venue.screenName}
                   </p>
+                  {venue.amenities?.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {venue.amenities.map((amenity) => (
+                        <span
+                          key={amenity}
+                          className="rounded bg-gray-100 px-2 py-0.5 text-[10px] font-semibold text-bms-muted"
+                        >
+                          {amenity}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-1 flex-wrap gap-3">
-                  {showtimes.map((show) =>
-                    show.availableCount === 0 ? (
-                      <button
-                        key={show._id}
-                        type="button"
-                        onClick={() => {
-                          if (!isAuthenticated) {
-                            openAuthModal('login');
-                            return;
-                          }
-                          waitlistMutation.mutate(show._id);
-                        }}
-                        className="flex min-w-[128px] flex-col items-center rounded-md border border-amber-400 bg-amber-50 px-3.5 py-2 text-center transition hover:bg-amber-100"
-                      >
-                        <span className="text-xs font-bold text-amber-800">
-                          {formatShowTime(show.startTime)}
-                        </span>
-                        <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-                          <BellRing className="h-3 w-3" /> Sold Out · Notify Me
-                        </span>
-                      </button>
-                    ) : (
+                  {showtimes.map((show) => {
+                    if (show.availableCount === 0 || show.occupancyStatus === 'sold_out') {
+                      return (
+                        <button
+                          key={show._id}
+                          type="button"
+                          onClick={() => {
+                            if (!isAuthenticated) {
+                              openAuthModal('login');
+                              return;
+                            }
+                            waitlistMutation.mutate(show._id);
+                          }}
+                          className="flex min-w-[128px] flex-col items-center rounded-md border border-gray-300 bg-gray-50 px-3.5 py-2 text-center transition hover:border-amber-400 hover:bg-amber-50"
+                        >
+                          <span className="text-xs font-bold text-bms-muted">
+                            {formatShowTime(show.startTime)}
+                          </span>
+                          <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+                            <BellRing className="h-3 w-3" /> Sold Out · Notify Me
+                          </span>
+                        </button>
+                      );
+                    }
+
+                    const isAlmostFull = show.occupancyStatus === 'almost_full';
+                    const isFillingFast = show.occupancyStatus === 'filling_fast';
+                    const pillClasses = isAlmostFull
+                      ? 'border-bms-crimson text-bms-crimson hover:bg-bms-crimson hover:text-white'
+                      : isFillingFast
+                        ? 'border-amber-500 text-amber-700 hover:bg-amber-500 hover:text-white'
+                        : 'border-bms-green text-bms-green hover:bg-bms-green hover:text-white';
+                    const statusLabel = isAlmostFull
+                      ? `Almost Full · ${show.availableCount} left`
+                      : isFillingFast
+                        ? `Filling Fast · ${show.availableCount} left`
+                        : `${show.format} · ${show.availableCount} left`;
+
+                    return (
                       <Link
                         key={show._id}
                         to={`/shows/${show._id}/seats`}
-                        className="group flex min-w-[116px] flex-col items-center rounded-md border border-bms-green px-3.5 py-2 text-center transition hover:bg-bms-green hover:text-white"
+                        className={`group flex min-w-[122px] flex-col items-center rounded-md border px-3.5 py-2 text-center transition ${pillClasses}`}
                       >
-                        <span className="text-xs font-bold text-bms-green group-hover:text-white">
-                          {formatShowTime(show.startTime)}
-                        </span>
-                        <span className="mt-0.5 text-[10px] text-bms-muted group-hover:text-white/90">
-                          {show.format} · {show.availableCount} left
+                        <span className="text-xs font-bold">{formatShowTime(show.startTime)}</span>
+                        <span className="mt-0.5 text-[10px] text-bms-muted group-hover:text-white/95">
+                          {statusLabel}
                         </span>
                       </Link>
-                    )
-                  )}
+                    );
+                  })}
                 </div>
               </div>
             ))}

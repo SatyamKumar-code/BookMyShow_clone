@@ -37,15 +37,18 @@ BookMyShow/
 │       │   │   ├── ProtectedRoute.jsx   # Auth & role guard
 │       │   │   └── Toast.jsx
 │       │   └── utils/
+│       │       ├── calendarPass.js      # RFC-compliant .ics calendar pass generator
+│       │       ├── taxInvoice.js        # Itemized GST Tax Invoice (SAC 999654) calculator
 │       │       ├── formatters.js        # Currency (INR), dates, durations
-│       │       └── constants.js         # Cities, languages, genres, seat status enums
+│       │       └── constants.js         # Cities, languages, genres, amenities, censor ratings
 │       └── features/
 │           ├── auth/
 │           │   ├── api/authApi.js
 │           │   ├── context/AuthContext.jsx
 │           │   └── components/
 │           │       ├── AuthModal.jsx    # Clean BookMyShow-style Login/Register modal
-│           │       └── ProfileMenu.jsx
+│           │       ├── ProfileMenu.jsx
+│           │       └── SecurityModal.jsx # Change Password & Sign Out All Devices
 │       │   ├── events/
 │       │   │   ├── api/eventsApi.js
 │       │   │   ├── hooks/useEvents.js
@@ -67,15 +70,20 @@ BookMyShow/
 │       │   │   │   └── useLockTimer.js  # 5-minute countdown timer
 │       │   │   ├── pages/
 │       │   │   │   ├── SeatSelectionPage.jsx # Theater seat map + waitlist + sticky checkout bar
-│       │   │   │   ├── CheckoutPage.jsx      # Promo codes, F&B combos, Razorpay checkout
-│       │   │   │   ├── TicketPage.jsx        # Booking confirmation & HMAC-signed QR code ticket
-│       │   │   │   └── MyBookingsPage.jsx    # User booking history
+│       │   │   │   ├── CheckoutPage.jsx      # Promos, Gift Cards, Superstar Pass, Split-Pay, Razorpay
+│       │   │   │   ├── TicketPage.jsx        # M-Ticket QR, .ics, GST Invoice, Reschedule & Friend Share
+│       │   │   │   ├── SplitPayPage.jsx      # Shareable Group Split-Pay live participant page
+│       │   │   │   ├── FriendPassPage.jsx    # Token-verified individual seat QR pass
+│       │   │   │   └── MyBookingsPage.jsx    # Booking history, Wallet, Gift Cards & Superstar Pass
 │       │   │   └── components/
 │       │       │   ├── TheaterScreen.jsx     # Curved SVG "All eyes this way please"
 │       │       │   ├── SeatGrid.jsx          # Row-wise grid (A, B, C...) with aisles
 │       │       │   ├── SeatItem.jsx          # Tooltip + 5 visual states (incl. blocked hold)
 │       │       │   ├── SeatLegend.jsx        # Available, Selected, Locked, Booked, Blocked
 │       │       │   ├── SeatCountModal.jsx    # "How Many Seats?" quick picker
+│       │       │   ├── GiftCardsPanel.jsx    # Purchase ₹250–₹10,000 E-Vouchers & view balances
+│       │       │   ├── SuperstarPassPanel.jsx # Monthly/Quarterly 0% fee pass membership
+│       │       │   ├── RescheduleModal.jsx   # >=2h pre-showtime show/seat exchange modal
 │       │       │   └── CancelBookingModal.jsx # Pre-showtime cancellation & refund preview
 │       │   └── admin/
 │       │       ├── api/adminApi.js
@@ -89,6 +97,7 @@ BookMyShow/
 │       │           ├── ShowSeatInspectorModal.jsx # Live seat grid & click-to-block VIP holds
 │       │           ├── PromosAndSnacksPanel.jsx # Manage promo codes & F&B combo items
 │       │           ├── StaffManagementPanel.jsx # Create/transfer staff & daily scan report
+│       │           ├── SystemHealthPanel.jsx # Live DB/Redis ping, cache hit rate & jobs monitor
 │       │           ├── BookingsTable.jsx     # Live bookings, lifecycle filters & CSV export
 │       │           └── RevenueStats.jsx      # Monthly realized, cancellable & refund KPIs
 │       │   └── staff/
@@ -108,17 +117,18 @@ BookMyShow/
 │       ├── index.js                     # HTTP + Socket.io server entry & graceful shutdown
 │       ├── app.js                       # Express middlewares, CORS, cookies, routes
 │       ├── services/
-│       │   └── email.service.js         # Nodemailer M-ticket, refund & waitlist emails
+│       │   └── email.service.js         # Nodemailer M-ticket, reminder, gift card, refund & OTP emails
 │       ├── config/
 │       │   ├── env.js                   # Validated environment variables
 │       │   ├── db.js                    # MongoDB Mongoose connection
+│       │   ├── metrics.js               # In-process cache hit rate & background worker metrics
 │       │   └── redis.js                 # ioredis primary, pub, sub clients (TLS-ready)
 │       ├── middlewares/
 │       │   ├── errorHandler.js          # Centralized JSON error formatter
-│       │   ├── validateRequest.js       # Input validation helper
 │       │   └── rateLimiter.js           # Redis-backed sliding/fixed window limiter
 │       ├── jobs/
-│       │   └── lockCleanup.js           # Periodic sweep releasing expired seat locks
+│       │   ├── lockCleanup.js           # Periodic sweep releasing expired seat locks & missed-show sync
+│       │   └── reminderJob.js           # 2-hour pre-show email + in-app reminder scheduler
 │       └── features/
 │           ├── auth/
 │           │   ├── auth.model.js        # User schema (bcrypt password hashing)
@@ -137,14 +147,19 @@ BookMyShow/
 │           │   ├── events.service.js    # Redis cache-aside reads, reviews & waitlist alerts
 │           │   └── events.routes.js
 │           ├── bookings/
-│           │   ├── booking.model.js     # Confirmed/Pending bookings + HMAC QR + partial seats
+│           │   ├── booking.model.js     # Confirmed/Pending bookings + HMAC QR + Reschedule + Pass/Gift splits
+│           │   ├── giftCard.model.js    # Partial-balance BMS E-Vouchers + HMAC PIN hash
+│           │   ├── giftCards.service.js # Gift Card issuance, PIN verification & validation
+│           │   ├── pass.service.js      # BMS Superstar Monthly/Quarterly Pass plans & waivers
+│           │   ├── splitSession.model.js # Group Split-Pay participant share ledger
+│           │   ├── splitPay.service.js  # Split-Pay seat allocation & Friend Pass HMAC tokens
 │           │   ├── walletTransaction.model.js # Instant BMS Wallet credit/debit ledger
 │           │   ├── promoCode.model.js   # Percentage/Flat promo codes
 │           │   ├── snackItem.model.js   # Multiplex F&B catalog
 │           │   ├── qrSecurity.js        # HMAC SHA-256 QR signing & tamper verification
 │           │   ├── entryWindow.js       # 30-min pre-show & half-time window + missed sync
 │           │   ├── bookings.controller.js
-│           │   ├── bookings.service.js  # Atomic findOneAndUpdate seat locking + Razorpay
+│           │   ├── bookings.service.js  # Atomic findOneAndUpdate seat locking + Razorpay + webhook
 │           │   ├── bookings.socket.js   # Socket.io room handlers & Redis broadcasts
 │           │   └── bookings.routes.js
 │           ├── staff/
@@ -181,6 +196,11 @@ BookMyShow/
 | `gateLabel` | `String` (default `'Main Gate'`) | Entry gate / lobby label for Gate Staff |
 | `preferredCity` | `String` (default `'Mumbai'`) | Synced with navbar city |
 | `walletBalance` | `Number` (default `0`, min `0`) | Instant BMS Wallet balance |
+| `tokenVersion` | `Number` (default `0`) | Incremented on password change/reset & Sign Out All Devices |
+| `twoFactorEnabled` | `Boolean` (default `false`) | Optional Email 6-digit OTP verification on login |
+| `loginOtpHash` | `String` (`select: false`) | SHA-256 hash of 6-digit 2FA login OTP |
+| `loginOtpExpiresAt` | `Date` (`select: false`) | 10-minute 2FA login OTP expiration |
+| `bmsPass` | `Object` | Superstar Pass `{ isActive, planCode, expiresAt, convenienceWaiversRemaining, monthlyPerksUsed }` |
 | `resetOtpHash` | `String` (`select: false`) | SHA-256 hash of 6-digit password reset OTP |
 | `resetOtpExpiresAt` | `Date` (`select: false`) | 10-minute reset OTP expiration |
 | `referralCode` | `String` (unique, sparse) | User's unique invite code (e.g. `BMSAARA9F2A`) |
@@ -201,6 +221,8 @@ BookMyShow/
 | `languages` | `[String]` | e.g., `['Hindi', 'English']` |
 | `formats` | `[String]` | e.g., `['2D', 'IMAX 3D']` |
 | `durationMinutes` | `Number` | e.g., `148` |
+| `censorRating` | `String` (`'U'` \| `'UA'` \| `'UA 13+'` \| `'UA 16+'` \| `'A'` \| `'S'`) | Censor board certificate badge |
+| `castCrew` | `[{ name, role }]` | Cast & crew showcase credits |
 | `releaseDate` | `Date` | Used for sorting |
 | `rating` | `Number` (0–10, default `8.5`) | Displayed on 2:3 card badge |
 | `votesCount` | `Number` (default `0`) | e.g., `12.4K votes` |
@@ -220,6 +242,7 @@ BookMyShow/
 | `city` | `String` (required, indexed) | e.g., `Mumbai`, `Bengaluru` |
 | `address` | `String` | Street & locality |
 | `screenName` | `String` | e.g., `Audi 1 (IMAX)` |
+| `amenities` | `[String]` | e.g., `['Dolby Atmos', 'Wheelchair Accessible', 'Food Court']` |
 | `layoutConfig` | `Object` | Template: `rows`, `cols`, `aisles: [Number]`, `tiers: [{ name, rows, price }]` |
 
 ### 2.4 `Show` (`server/src/features/events/show.model.js`)
@@ -271,14 +294,19 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `snacks` | `[{ snackId, name, price, quantity }]` | Pre-ordered F&B combos |
 | `snacksTotal` | `Number` | Sum of pre-ordered snacks |
 | `subtotal` | `Number` | Sum of seat prices |
-| `convenienceFee` | `Number` | Platform fee |
+| `convenienceFee` | `Number` | Platform fee (`0` when waived via BMS Superstar Pass) |
+| `passFeeWaived` | `Boolean` | Whether BMS Superstar Pass waived the convenience fee |
+| `passFeeSaved` | `Number` | INR saved via Superstar Pass waiver |
 | `totalAmount` | `Number` | Final payable amount |
+| `walletAmountUsed` | `Number` | Instant BMS Wallet credit applied at checkout |
+| `giftCardCode` | `String` | Applied BMS Gift Card code (uppercase) |
+| `giftCardAmountUsed` | `Number` | Gift Card balance applied at checkout (restored on cancel) |
 | `paymentStatus` | `String` (`'pending'` \| `'paid'` \| `'failed'` \| `'refunded'`) | Payment lifecycle |
 | `razorpayOrderId` | `String` | Razorpay test order ID |
 | `razorpayPaymentId` | `String` | Razorpay payment ID |
 | `qrCodeDataUrl` | `String` | Base64 PNG generated via `qrcode` |
 | `qrSignature` | `String` | HMAC SHA-256 signature binding bookingCode, seats & showTime |
-| `paymentMethod` | `String` (`'upi'` \| `'card'` \| `'netbanking'` \| `'wallet'` \| `'razorpay'`) | Original payment rail |
+| `paymentMethod` | `String` (`'upi'` \| `'card'` \| `'netbanking'` \| `'wallet'` \| `'razorpay'` \| `'gift_card'`) | Original payment rail |
 | `paymentMethodLabel` | `String` | Human-readable source label for refund receipts |
 | `cancellationFee` | `Number` | 20% ticket cancellation charge retained |
 | `refundAmount` | `Number` | Net INR refunded to original payment method |
@@ -288,11 +316,39 @@ Each `Show` represents a specific screening/performance of an `Event` at a `Venu
 | `cancellationReason` | `String` | Optional user/venue reason |
 | `entryStatus` | `String` (`'pending'` \| `'partially_checked_in'` \| `'checked_in'` \| `'missed'`) | Gate scan & missed-show lifecycle |
 | `checkedInSeats` | `[String]` | Seat IDs already scanned in (supports partial group entry) |
+| `reminderSent` | `Boolean` (default `false`, indexed) | Guards duplicate 2-hour pre-show reminder dispatches |
 | `scannedAt` | `Date` | First valid QR scan timestamp |
 | `scannedBy` | `ObjectId` (ref `'User'`) | Staff/Admin who validated entry |
 | `scannedGateLabel` | `String` | Gate label captured at scan time |
 | `scannedVenueName` | `String` | Venue name captured at scan time |
+| `rescheduledCount` | `Number` (default `0`) | Count of `>=2h` pre-showtime reschedules |
+| `rescheduledFrom` | `Object` | Previous `{ showId, showStartTime, venueName, seats, totalAmount }` snapshot |
 | `timestamps` | `createdAt`, `updatedAt` | Mongoose automatic |
+
+### 2.6 `GiftCard` (`server/src/features/bookings/giftCard.model.js`)
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `code` | `String` (unique, uppercase) | e.g., `BMSGIFT-A1B2-C3D4` |
+| `pinHash` | `String` | Constant-time HMAC SHA-256 hash of 4-digit PIN |
+| `initialAmount` | `Number` (`250–10000`) | Issued voucher face value in INR |
+| `balanceRemaining` | `Number` (min `0`) | Supports partial multi-booking redemption & cancellation restoration |
+| `purchasedBy` | `ObjectId` (ref `'User'`) | Buyer account |
+| `recipientEmail` | `String` (lowercase, indexed) | Optional recipient email for notification & auto-listing |
+| `recipientName` | `String` | Optional recipient display name |
+| `message` | `String` (max `200`) | Gift note |
+| `expiresAt` | `Date` (indexed) | 1-year validity timestamp |
+| `isActive` | `Boolean` (default `true`) | Voucher enablement flag |
+
+### 2.7 `SplitSession` (`server/src/features/bookings/splitSession.model.js`)
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `splitCode` | `String` (unique, uppercase) | e.g., `SPLIT-A1B2C3D4` |
+| `organizerId` | `ObjectId` (ref `'User'`) | Member who initiated Split-Pay from locked seats |
+| `showId` | `ObjectId` (ref `'Show'`) | Target showtime (lock window extended to 15 min) |
+| `participants` | `[{ seatId, tier, label, amount, paid, paidBy, paidByName, paidAt }]` | Atomic per-seat participant shares |
+| `totalAmount` | `Number` | Sum of seat fares + convenience fee |
+| `status` | `String` (`'open'` \| `'completed'` \| `'expired'`) | Group payment lifecycle |
+| `bookingCode` | `String` | Generated `Booking.bookingCode` once all shares settle |
 
 ---
 
@@ -319,9 +375,13 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/auth/register` | Public | Register user (supports optional `referralCode`), issue `HttpOnly` JWT cookie |
-| `POST` | `/api/auth/login` | Public | Authenticate credentials, issue `HttpOnly` JWT cookie |
+| `POST` | `/api/auth/login` | Public | Authenticate credentials, issue JWT cookie (or `requiresTwoFactor` OTP challenge) |
+| `POST` | `/api/auth/login/verify-2fa` | Public (Rate-Limited) | Verify 6-digit login OTP & issue `HttpOnly` JWT cookie + security alert email |
+| `POST` | `/api/auth/2fa/toggle` | Authenticated | Enable or disable optional Email 2-Factor Verification |
 | `POST` | `/api/auth/forgot-password` | Public (Rate-Limited) | Generate 6-digit SHA-256 hashed OTP & email reset code |
-| `POST` | `/api/auth/reset-password` | Public (Rate-Limited) | Verify 6-digit email OTP & update password securely |
+| `POST` | `/api/auth/reset-password` | Public (Rate-Limited) | Verify 6-digit email OTP, update password & increment `tokenVersion` |
+| `POST` | `/api/auth/change-password` | Authenticated | Verify current password, set new password & revoke old sessions (`tokenVersion++`) |
+| `POST` | `/api/auth/logout-all` | Authenticated | Increment `tokenVersion` to invalidate all active devices & clear cookie |
 | `POST` | `/api/auth/logout` | Authenticated | Clear `HttpOnly` JWT cookie |
 | `GET` | `/api/auth/me` | Authenticated | Return current authenticated user profile |
 | `PATCH` | `/api/auth/city` | Authenticated | Update user's preferred city |
@@ -349,15 +409,26 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 ### Bookings (`/api/bookings`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
+| `POST` | `/api/bookings/webhook/razorpay` | Razorpay S2S (`X-Razorpay-Signature`) | Constant-time HMAC SHA-256 verified idempotent `payment.captured` recovery |
 | `POST` | `/api/bookings/lock` | Customer (`!admin`, Rate-Limited) | Atomically lock up to 6 seats for 5 minutes; broadcast via Socket.io |
 | `POST` | `/api/bookings/unlock` | Customer (`!admin`) | Release user's own locked seats early; broadcast via Socket.io |
 | `GET` | `/api/bookings/snacks` | Customer (`!admin`) | List active F&B combos & snacks catalog |
 | `GET` | `/api/bookings/wallet` | Customer (`!admin`) | Fetch BMS Wallet balance, loyalty tier/points, referral code & ledger |
 | `POST` | `/api/bookings/wallet/topup` | Customer (`!admin`, Rate-Limited) | Add ₹100–₹10,000 instant credit to BMS Wallet & log transaction |
+| `GET` | `/api/bookings/gift-cards/my` | Customer (`!admin`) | List Gift Cards purchased by or emailed to the user |
+| `POST` | `/api/bookings/gift-cards/purchase` | Customer (`!admin`, Rate-Limited) | Purchase a ₹250–₹10,000 E-Gift Card with 4-digit PIN |
+| `POST` | `/api/bookings/gift-cards/validate` | Customer (`!admin`, Rate-Limited) | Verify Gift Card code + 4-digit PIN and compute redeemable balance |
 | `POST` | `/api/bookings/validate-promo` | Customer (`!admin`) | Validate promo code against seat subtotal |
-| `POST` | `/api/bookings/create-order` | Customer (`!admin`) | Validate active locks, dynamic prices, promo, F&B & Wallet split; create order |
-| `POST` | `/api/bookings/verify-payment` | Customer (`!admin`) | Verify payment signature, debit wallet atomically, mark seats `booked` & sign QR |
-| `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime` (20% fee original source OR 0% fee Instant BMS Wallet) |
+| `POST` | `/api/bookings/create-order` | Customer (`!admin`) | Validate locks, dynamic prices, promo, Gift Card, F&B & Wallet split; create order |
+| `POST` | `/api/bookings/verify-payment` | Customer (`!admin`) | Verify payment signature, debit Gift Card & Wallet atomically, mark seats `booked` & sign QR |
+| `GET` | `/api/bookings/pass` | Customer (`!admin`) | Fetch BMS Superstar Pass membership status & available plans |
+| `POST` | `/api/bookings/pass/purchase` | Customer (`!admin`, Rate-Limited) | Activate/extend Monthly or Quarterly Superstar Pass |
+| `POST` | `/api/bookings/split/initiate` | Customer (`!admin`, Rate-Limited) | Lock seats for 15m & create a Group Split-Pay session |
+| `GET` | `/api/bookings/split/:splitCode` | Invite-Scoped | View Split-Pay group shares & countdown status |
+| `POST` | `/api/bookings/split/:splitCode/pay` | Customer (`!admin`, Rate-Limited) | Pay an individual seat share (auto-confirms booking when complete) |
+| `GET` | `/api/bookings/:bookingCode/friend-pass/:seatId` | HMAC Token / Owner | View read-only individual Friend Seat M-Ticket pass |
+| `POST` | `/api/bookings/:bookingCode/cancel` | Customer (`!admin`, Rate-Limited) | Cancel before `show.startTime` (restoring Gift Card balance + 20% fee original OR 0% fee Wallet) |
+| `POST` | `/api/bookings/:bookingCode/reschedule` | Customer (`!admin`, Rate-Limited) | Swap showtime/seats (`>=2h` before show) with atomic waitlist alert & fare diff settlement |
 | `GET` | `/api/bookings/my` | Customer (`!admin`) | List bookings grouped by lifecycle (`upcoming`, `past`, `cancelled`) |
 | `GET` | `/api/bookings/:bookingCode` | User / Admin | Fetch single ticket detail (owner or admin only) |
 
@@ -378,6 +449,8 @@ All Redis connections derive from a single `REDIS_URL` environment variable (`re
 | `GET` | `/api/admin/bookings?month=YYYY-MM` | Admin | Live bookings + monthly analytics + box office chart series |
 | `GET` | `/api/admin/bookings/export?month=YYYY-MM` | Admin | Download itemized CSV monthly revenue ledger with 18% GST (CGST/SGST) split |
 | `GET` | `/api/admin/audit-logs` | Admin | Filterable security audit trail of Admin actions |
+| `POST` | `/api/admin/cache/purge` | Admin | Manually invalidate Redis `events:*` cache keys & log action |
+| `GET` | `/api/admin/system-health` | Admin | Live MongoDB/Redis ping latency, cache hit rate, Socket.io counts & worker heartbeats |
 | `GET` | `/api/admin/promos` | Admin | List promo codes |
 | `POST` | `/api/admin/promos` | Admin | Create promo code |
 | `PATCH` | `/api/admin/promos/:id` | Admin | Update / toggle promo code |

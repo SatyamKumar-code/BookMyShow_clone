@@ -5,6 +5,10 @@ import {
   login,
   logout,
   me,
+  postChangePassword,
+  postLogoutAll,
+  postToggleTwoFactor,
+  postVerifyLogin2fa,
   register,
   resetPassword,
   updateCity,
@@ -22,9 +26,13 @@ const authLimiter = createRateLimiter({
 
 router.post('/register', authLimiter, register);
 router.post('/login', authLimiter, login);
+router.post('/login/verify-2fa', authLimiter, postVerifyLogin2fa);
 router.post('/forgot-password', authLimiter, forgotPassword);
 router.post('/reset-password', authLimiter, resetPassword);
 router.post('/logout', logout);
+router.post('/logout-all', verifyJWT, postLogoutAll);
+router.post('/change-password', verifyJWT, postChangePassword);
+router.post('/2fa/toggle', verifyJWT, postToggleTwoFactor);
 router.get('/me', verifyJWT, me);
 router.patch('/city', verifyJWT, updateCity);
 
